@@ -1,0 +1,12 @@
+{
+  "name": "general-purpose-termux-node-api-example",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "fastify": "^4.28.1"
+  }
+}
