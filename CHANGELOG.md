@@ -1,5 +1,30 @@
 # Changelog
 
+## General Purpose Termux Kit v3.0.1 — 2026-12-17
+
+### Fixed
+
+- Go installs again. The dev-stack line asked for `go`, but Termux's package is `golang` (the command is still `go`). One unknown name makes `pkg install` reject the whole line, so none of the dev tools installed.
+- npm is installed explicitly. Termux's Node.js packages stopped bundling npm, so the demo Node API's `npm install` had nothing to run. If you already have `nodejs-lts`, it's kept instead of being swapped for `nodejs` (the two conflict).
+- Services start on a fresh install. The termux-services daemon only starts with a new Termux session, so the first run failed at `sv up` and rolled back. The bootstrap now starts the daemon the same way Termux's own profile script does. If it still isn't running, the services are enabled, their live checks are skipped with a warning, and the summary says to open a new session.
+- New service directories get a `down` file while their run scripts are written, so a running daemon can't start a half-written service.
+- The Termux:Boot hook starts the termux-services daemon before its services. Termux:Boot doesn't run the login profile, so the old hook's `sv up` calls had no daemon to talk to.
+- The SSH port check connects with bash's `/dev/tcp` instead of parsing `ss` output.
+- Backups fail closed. The sensitive-file check piped `tar -tzf` into `awk`, and a failed listing read as a clean archive. Now an archive that can't be read back, or that tar failed to write, is deleted and the helper exits with an error. Same fix in `scripts/general-backup.sh` and the generated copy.
+
+### Changed
+
+- SSH is opt-in: add `--with-ssh`. It's key login only (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`), and the run stops before changing anything if `~/.ssh/authorized_keys` has no key. `--no-ssh` still works and is now the default. `--with-ssh` can't be combined with `--foundation-only`.
+- The demo Node API and `examples/node-api` use Fastify 5 (`^5.12.10`); Fastify 4's long-term support ended on 2025-06-30. Checked locally on Node 22; Termux ships Node 24 (`nodejs-lts`) and 26 (`nodejs`).
+- The README leads with the dry run and `--foundation-only`, has an SSH section, and links the Telegram bot kit.
+- The state file's version comes from the script's `KIT_VERSION`.
+- Removed the 42 `# AICR:` review comments from the bootstrap. The boilerplate ones are gone; the useful ones are now plain comments.
+- The guide, quick reference and troubleshooting cover all of the above.
+
+### Not tested
+
+No Android device run was possible for this release. Checks were `bash -n`, `dash -n` on the boot hook, shellcheck (no new findings), Termux's upstream package recipes, a logic harness for the service start paths, the backup helper against failing and forbidden-file cases, and the Node example on Fastify 5.
+
 ## General Purpose Termux Kit v3.0.0 — 2026-05-20
 
 ### Summary

@@ -20,10 +20,15 @@ Foundation only:
 bash general-purpose-termux-bootstrap.sh --foundation-only
 ```
 
+Add SSH (key login only; put your public key in `~/.ssh/authorized_keys` first):
+
+```bash
+bash general-purpose-termux-bootstrap.sh --with-ssh
+```
+
 Disable pieces:
 
 ```bash
-bash general-purpose-termux-bootstrap.sh --no-ssh
 bash general-purpose-termux-bootstrap.sh --no-nginx
 bash general-purpose-termux-bootstrap.sh --no-node-api
 bash general-purpose-termux-bootstrap.sh --no-monitoring
@@ -32,7 +37,8 @@ bash general-purpose-termux-bootstrap.sh --no-monitoring
 Custom ports:
 
 ```bash
-SSH_PORT=8023 NGINX_PORT=8181 NODE_API_PORT=9090 bash general-purpose-termux-bootstrap.sh
+NGINX_PORT=8181 NODE_API_PORT=9090 bash general-purpose-termux-bootstrap.sh
+SSH_PORT=8023 bash general-purpose-termux-bootstrap.sh --with-ssh
 ```
 
 Custom timeout:
@@ -48,6 +54,8 @@ bash general-purpose-termux-bootstrap.sh --help
 ```
 
 ## Status
+
+Services not running right after the first run? Open a new Termux session (swipe in from the left edge, tap NEW SESSION); they start on their own.
 
 ```bash
 ~/scripts/general-status.sh

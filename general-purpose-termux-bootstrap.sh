@@ -7,13 +7,16 @@ IFS=$'\n\t'
 umask 077
 
 PROGRAM_NAME="$(basename "$0")"
+KIT_VERSION="3.0.1"
 
 SSH_PORT="${SSH_PORT:-8022}"
 NGINX_PORT="${NGINX_PORT:-8080}"
 NODE_API_PORT="${NODE_API_PORT:-3000}"
 HTTP_TIMEOUT="${HTTP_TIMEOUT:-8}"
 
-ENABLE_SSH=1
+# SSH is opt-in (--with-ssh) and key-only.
+ENABLE_SSH=0
+WITH_SSH_REQUESTED=0
 ENABLE_NGINX=1
 ENABLE_NODE_API=1
 ENABLE_MONITORING=1
@@ -38,8 +41,8 @@ declare -a SECTIONS_DONE=()
 declare -a WARNINGS=()
 declare -a ROLLBACK_PAIRS=()
 declare -a CLEANUP_FILES=()
+declare -a DEFERRED_SERVICES=()
 
-# AICR: Implements the usage step with explicit side effects and failure handling for the bootstrap flow.
 usage() {
   cat <<USAGE
 General Purpose Termux Kit Bootstrap
@@ -47,10 +50,18 @@ General Purpose Termux Kit Bootstrap
 Usage:
   ./${PROGRAM_NAME} [options]
 
+Start with a dry run, then pick what you want:
+  ./${PROGRAM_NAME} --dry-run
+  ./${PROGRAM_NAME} --foundation-only   # packages and dev tools, no services
+  ./${PROGRAM_NAME}                     # foundation plus nginx, demo API, monitoring
+
 Options:
   --foundation-only   Install only the core/dev foundation. Disables SSH, nginx,
                       demo Node API, monitoring, and Termux:Boot service hook setup.
-  --no-ssh           Disable SSH setup and exclude SSH from monitoring/boot hook.
+  --with-ssh          Also set up an SSH server (off by default). Key login only:
+                      put your public key in ~/.ssh/authorized_keys first.
+                      Cannot be combined with --foundation-only.
+  --no-ssh           Skip SSH. This is the default now; kept so old commands work.
   --no-nginx         Disable nginx setup and exclude nginx from monitoring/boot hook.
   --no-node-api      Disable only the demo Node API service and endpoint checks.
                       Node.js remains part of the default dev-stack install.
@@ -59,8 +70,14 @@ Options:
                       and start no services.
   --help             Show this help text.
 
+Services:
+  Services run under termux-services (runit). Its daemon normally starts when
+  you open a new Termux session; on the first run this script starts it for you.
+  If it still isn't running, open a new Termux session and the enabled services
+  start on their own.
+
 Environment variables:
-  SSH_PORT           SSH server port. Default: 8022. Must be 1024-65535.
+  SSH_PORT           SSH server port (with --with-ssh). Default: 8022. Must be 1024-65535.
   NGINX_PORT         nginx HTTP port. Default: 8080. Must be 1024-65535.
   NODE_API_PORT      demo Node API port. Default: 3000. Must be 1024-65535.
   HTTP_TIMEOUT       curl timeout in seconds for local endpoint checks. Default: 8.
@@ -105,7 +122,7 @@ mark_section() {
   SECTIONS_DONE+=("$1")
 }
 
-# AICR: Parses supported CLI flags and exits 2 on unknown/invalid options without mutating state.
+# Parses supported CLI flags and exits 2 on unknown/invalid options without mutating state.
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -116,8 +133,11 @@ parse_args() {
         ENABLE_NODE_API=0
         ENABLE_MONITORING=0
         ;;
+      --with-ssh)
+        WITH_SSH_REQUESTED=1
+        ;;
       --no-ssh)
-        ENABLE_SSH=0
+        WITH_SSH_REQUESTED=0
         ;;
       --no-nginx)
         ENABLE_NGINX=0
@@ -143,13 +163,20 @@ parse_args() {
     esac
     shift
   done
+
+  if [[ "$WITH_SSH_REQUESTED" -eq 1 ]]; then
+    if [[ "$FOUNDATION_ONLY" -eq 1 ]]; then
+      printf '[FAIL] --with-ssh cannot be combined with --foundation-only.\n' >&2
+      exit 2
+    fi
+    ENABLE_SSH=1
+  fi
 }
 
 is_integer() {
   [[ "$1" =~ ^[0-9]+$ ]]
 }
 
-# AICR: Implements the validate_port step with explicit side effects and failure handling for the bootstrap flow.
 validate_port() {
   local name="$1"
   local value="$2"
@@ -164,7 +191,6 @@ validate_port() {
   fi
 }
 
-# AICR: Implements the validate_timeout step with explicit side effects and failure handling for the bootstrap flow.
 validate_timeout() {
   local name="$1"
   local value="$2"
@@ -196,7 +222,7 @@ require_termux_or_fail() {
   fi
 }
 
-# AICR: Prints the planned actions without installing packages, writing files, creating services, or calling APIs.
+# Prints the planned actions without installing packages, writing files, creating services, or calling APIs.
 print_dry_run() {
   cat <<PLAN
 [DRY-RUN] General Purpose Termux Kit bootstrap plan
@@ -213,7 +239,7 @@ Resolved configuration:
 
 Enabled components:
   foundation: yes
-  ssh:        $(bool_word "$ENABLE_SSH")
+  ssh:        $(ssh_plan_word)
   nginx:      $(bool_word "$ENABLE_NGINX")
   node-api:   $(bool_word "$ENABLE_NODE_API")
   monitoring: $(bool_word "$ENABLE_MONITORING")
@@ -222,7 +248,8 @@ Enabled components:
 Package model:
   Core packages: ca-certificates curl wget git nano vim openssl less tree jq procps
                  net-tools iproute2 coreutils findutils tar gzip unzip termux-api
-  Dev-stack:     python python-pip nodejs go clang make cmake pkg-config
+  Dev-stack:     python python-pip $(node_package) npm golang clang make cmake pkg-config
+                 (nodejs-lts is kept if you already have it; Go's package is golang)
   Component packages:
     openssh: $(bool_word "$ENABLE_SSH")
     nginx:   $(bool_word "$ENABLE_NGINX")
@@ -245,6 +272,28 @@ PLAN
 
 bool_word() {
   if [[ "$1" -eq 1 ]]; then printf 'yes'; else printf 'no'; fi
+}
+
+ssh_plan_word() {
+  if [[ "$ENABLE_SSH" -eq 1 ]]; then
+    printf 'yes, key login only (port %s, needs a key in ~/.ssh/authorized_keys)' "$SSH_PORT"
+  else
+    printf 'no (add --with-ssh to set it up)'
+  fi
+}
+
+# Termux's nodejs and nodejs-lts conflict, so installing nodejs over an
+# existing nodejs-lts would swap it out. Keep whichever one is already there.
+node_package() {
+  local status
+  # ${Status} is a dpkg-query field, not a shell variable.
+  # shellcheck disable=SC2016
+  status="$(dpkg-query -W -f='${Status}' nodejs-lts 2>/dev/null || true)"
+  if [[ "$status" == "install ok installed" ]]; then
+    printf 'nodejs-lts'
+  else
+    printf 'nodejs'
+  fi
 }
 
 services_needed() {
@@ -276,7 +325,7 @@ json_escape() {
   printf '%s' "$input"
 }
 
-# AICR: Serializes shell arrays into JSON string arrays for state output.
+# Serializes shell arrays into JSON string arrays for state output.
 json_array() {
   local -n arr_ref=$1
   local first=1
@@ -290,14 +339,14 @@ json_array() {
   printf ']'
 }
 
-# AICR: Writes parseable state JSON through a temporary file and excludes secrets by design.
+# Writes parseable state JSON through a temporary file and excludes secrets by design.
 write_state_json() {
   mkdir -p "$STATE_DIR"
   local tmp="${STATE_FILE}.tmp"
   {
     printf '{\n'
     printf '  "kit": "termux-kit",\n'
-    printf '  "version": "3.0.0",\n'
+    printf '  "version": "%s",\n' "$KIT_VERSION"
     printf '  "generated_at": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf '  "sections": '
     json_array SECTIONS_DONE
@@ -337,7 +386,7 @@ backup_path_for() {
   printf '%s/%s.%s.bak' "$BACKUP_ROOT" "$safe" "$(date +%Y%m%d-%H%M%S)"
 }
 
-# AICR: Records file-level backups so rollback can restore or remove touched paths on failure.
+# Records file-level backups so rollback can restore or remove touched paths on failure.
 backup_file() {
   local dest="$1"
   mkdir -p "$BACKUP_ROOT"
@@ -365,7 +414,7 @@ cleanup_temp_files() {
   done
 }
 
-# AICR: Restores files recorded during this run only; it does not uninstall packages or remove services.
+# Restores files recorded during this run only; it does not uninstall packages or remove services.
 rollback_files() {
   if [[ "${#ROLLBACK_PAIRS[@]}" -eq 0 ]]; then
     return 0
@@ -384,7 +433,7 @@ rollback_files() {
   done
 }
 
-# AICR: ERR/INT trap handler; runs rollback then tmpfile cleanup before exiting with the original exit code.
+# ERR/INT trap handler; runs rollback then tmpfile cleanup before exiting with the original exit code.
 on_error() {
   local exit_code=$?
   log_plain "[FAIL] Bootstrap interrupted or failed with exit code ${exit_code}."
@@ -410,7 +459,7 @@ run_cmd_allow_warning() {
   return 0
 }
 
-# AICR: Installs the required Termux packages and keeps component installs aligned with selected flags.
+# Installs the required Termux packages and keeps component installs aligned with selected flags.
 install_packages() {
   mark_section "package-update"
 
@@ -421,8 +470,10 @@ install_packages() {
     ca-certificates curl wget git nano vim openssl less tree jq procps
     net-tools iproute2 coreutils findutils tar gzip unzip termux-api
   )
+  # Termux names: Go is "golang" (the command is still go), and npm is its own
+  # package now. One unknown name makes apt reject the whole install line.
   local -a dev_packages=(
-    python python-pip nodejs go clang make cmake pkg-config
+    python python-pip "$(node_package)" npm golang clang make cmake pkg-config
   )
   local -a component_packages=()
 
@@ -448,7 +499,7 @@ install_packages() {
   fi
 }
 
-# AICR: Updates only the kit-managed block in a user file while preserving content outside the markers.
+# Updates only the kit-managed block in a user file while preserving content outside the markers.
 replace_managed_block() {
   local file="$1"
   local begin_marker="$2"
@@ -482,7 +533,7 @@ replace_managed_block() {
   rm -f "$tmp"
 }
 
-# AICR: Writes the kit-managed extra-keys block to termux.properties using marker-based idempotency.
+# Writes the kit-managed extra-keys block to termux.properties using marker-based idempotency.
 configure_termux_properties() {
   mark_section "termux-properties"
   local block
@@ -491,7 +542,7 @@ configure_termux_properties() {
   ok "Updated Termux properties with a managed block."
 }
 
-# AICR: Adds component-aware aliases only for helper scripts that this run is expected to generate.
+# Adds component-aware aliases only for helper scripts that this run is expected to generate.
 configure_bashrc() {
   mark_section "bashrc"
   local block
@@ -511,7 +562,7 @@ configure_bashrc() {
   ok "Updated .bashrc with a component-aware managed block."
 }
 
-# AICR: Backs up the destination, writes content to a registered temp file, then atomically moves it into place.
+# Backs up the destination, writes content to a registered temp file, then atomically moves it into place.
 write_file_atomic() {
   local dest="$1"
   local mode="$2"
@@ -528,7 +579,9 @@ write_file_atomic() {
   mv "$tmp" "$dest"
 }
 
-# AICR: Creates runit service files for an enabled component and keeps logs under the kit log directory.
+# Creates runit service files for an enabled component and keeps logs under the kit log directory.
+# A "down" file goes in first, so a running service daemon can't start the
+# service before both run scripts are written. start_service removes it.
 create_service() {
   local name="$1"
   local run_content="$2"
@@ -536,47 +589,92 @@ create_service() {
   local svc_dir="${SERVICE_ROOT}/${name}"
 
   mkdir -p "$svc_dir/log" "$log_dir"
+  : > "${svc_dir}/down"
   write_file_atomic "${svc_dir}/run" 755 "$run_content"
   write_file_atomic "${svc_dir}/log/run" 755 "#!/data/data/com.termux/files/usr/bin/sh
 exec svlogd -tt '${log_dir}'
 "
 }
 
-# AICR: Gives runit a short window to create supervise metadata before service start/status commands.
+SERVICE_DAEMON_PIDFILE="${TERMUX_PREFIX}/var/run/service-daemon.pid"
+
+service_daemon_running() {
+  local pid
+  [[ -r "$SERVICE_DAEMON_PIDFILE" ]] || return 1
+  pid="$(cat "$SERVICE_DAEMON_PIDFILE" 2>/dev/null || true)"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null
+}
+
+# termux-services starts its daemon (runsvdir) from the login profile of a new
+# Termux session, so right after installing it nothing is running yet. Start it
+# the same way that profile script does. Returns 1 if it still isn't running.
+ensure_service_daemon() {
+  service_daemon_running && return 0
+  command -v service-daemon >/dev/null 2>&1 || return 1
+
+  info "Starting the termux-services daemon (it normally starts when you open a new Termux session)."
+  SVDIR="$SERVICE_ROOT" LOGDIR="${TERMUX_PREFIX}/var/log" service-daemon start >/dev/null 2>&1 || true
+
+  local _
+  for _ in $(seq 1 20); do
+    service_daemon_running && return 0
+    sleep 0.25
+  done
+  return 1
+}
+
+# runsvdir looks for new service directories every 5 seconds, so allow 10.
 wait_for_supervise() {
   local name="$1"
   local svc_dir="${SERVICE_ROOT}/${name}"
-  local i
-  for i in $(seq 1 20); do
-    if [[ -e "${svc_dir}/supervise/ok" || -d "${svc_dir}/supervise" ]]; then
+  local _
+  for _ in $(seq 1 40); do
+    if [[ -e "${svc_dir}/supervise/ok" ]]; then
       return 0
     fi
     sleep 0.25
   done
-  return 0
+  return 1
 }
 
-# AICR: Starts a created runit service and fails clearly if termux-services/sv is unavailable.
+defer_service() {
+  local name="$1"
+  local message="$2"
+  DEFERRED_SERVICES+=("$name")
+  warn "${message} Its live check was skipped."
+}
+
+# Enables a service (removes its "down" file) and starts it. Returns 1 when it
+# can't be started from this session yet; the caller then skips its live check.
 start_service() {
   local name="$1"
-  if command -v sv >/dev/null 2>&1; then
-    wait_for_supervise "$name"
-    if ! sv up "${SERVICE_ROOT}/${name}"; then
-      die "Failed to start service ${name}. Check ${SERVICE_ROOT}/${name} and runit status."
-    fi
-  else
-    die "sv command not found; termux-services did not install correctly."
+  command -v sv >/dev/null 2>&1 || die "sv command not found; termux-services did not install correctly."
+
+  rm -f "${SERVICE_ROOT}/${name}/down"
+
+  if ! ensure_service_daemon; then
+    defer_service "$name" "The termux-services daemon isn't running yet, so ${name} will start when you open a new Termux session."
+    return 1
+  fi
+  if ! wait_for_supervise "$name"; then
+    defer_service "$name" "runit hasn't picked up ${name} within 10 seconds; it should start on its own shortly."
+    return 1
+  fi
+  if ! sv up "${SERVICE_ROOT}/${name}"; then
+    die "Failed to start service ${name}. Check ${SERVICE_ROOT}/${name} and runit status."
   fi
 }
 
-# AICR: Waits for a local TCP listener on the configured non-privileged port before declaring success.
+# Waits for a local TCP listener on the configured port. Connects with bash's
+# /dev/tcp, so the check doesn't depend on ss being able to list sockets.
 verify_tcp_port() {
   local port="$1"
   local label="$2"
-  local i
-  for i in $(seq 1 20); do
-    if ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]${port}$"; then
-      ok "${label} appears to be listening on port ${port}."
+  local _
+  for _ in $(seq 1 20); do
+    if (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null; then
+      ok "${label} is accepting connections on port ${port}."
       return 0
     fi
     sleep 0.5
@@ -584,12 +682,12 @@ verify_tcp_port() {
   die "${label} did not appear to bind port ${port}."
 }
 
-# AICR: Waits for a local HTTP endpoint to respond within HTTP_TIMEOUT before declaring service readiness.
+# Waits for a local HTTP endpoint to respond within HTTP_TIMEOUT before declaring service readiness.
 verify_http() {
   local url="$1"
   local label="$2"
-  local i
-  for i in $(seq 1 20); do
+  local _
+  for _ in $(seq 1 20); do
     if curl -fsS --max-time "$HTTP_TIMEOUT" "$url" >/dev/null 2>&1; then
       ok "${label} responded at ${url}."
       return 0
@@ -610,23 +708,33 @@ ssh_authorized_keys_present() {
   ' "$authorized_keys"
 }
 
-# AICR: Writes SSH config, conditionally disables password auth when keys exist, and registers the sshd service.
+# --with-ssh is key login only. Check for a key before anything is installed
+# or written, so a missing key costs nothing.
+ssh_preflight() {
+  [[ "$ENABLE_SSH" -eq 1 ]] || return 0
+  ssh_authorized_keys_present && return 0
+  die "--with-ssh needs your public key in ${TERMUX_HOME}/.ssh/authorized_keys first (password login is off).
+       On your computer, print your public key:  cat ~/.ssh/id_ed25519.pub
+       On the phone:  mkdir -p ~/.ssh && nano ~/.ssh/authorized_keys   (paste it, save)
+       Then:  chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys   and run this again."
+}
+
+# Writes a key-only SSH config (password login off), validates it, and registers the sshd service.
+# sshd listens on all interfaces so a computer on the same network can reach it.
 setup_ssh() {
   [[ "$ENABLE_SSH" -eq 1 ]] || return 0
   mark_section "ssh"
+  ssh_preflight
 
   local sshd_config="${TERMUX_PREFIX}/etc/ssh/sshd_config"
-  local password_authentication="yes"
-  if ssh_authorized_keys_present; then
-    password_authentication="no"
-  fi
   local content
   content="Port ${SSH_PORT}
 Protocol 2
 HostKey ${TERMUX_PREFIX}/etc/ssh/ssh_host_ed25519_key
 HostKey ${TERMUX_PREFIX}/etc/ssh/ssh_host_rsa_key
 PubkeyAuthentication yes
-PasswordAuthentication ${password_authentication}
+PasswordAuthentication no
+KbdInteractiveAuthentication no
 PermitRootLogin no
 X11Forwarding no
 AllowTcpForwarding yes
@@ -645,11 +753,12 @@ Subsystem sftp ${TERMUX_PREFIX}/libexec/sftp-server
 exec 2>&1
 exec ${TERMUX_PREFIX}/bin/sshd -D -e -f '${sshd_config}'
 "
-  start_service "sshd"
-  verify_tcp_port "$SSH_PORT" "sshd"
+  if start_service "sshd"; then
+    verify_tcp_port "$SSH_PORT" "sshd"
+  fi
 }
 
-# AICR: Writes the managed nginx example site/config, validates it, and registers the nginx service.
+# Writes the managed nginx example site/config, validates it, and registers the nginx service.
 setup_nginx() {
   [[ "$ENABLE_NGINX" -eq 1 ]] || return 0
   mark_section "nginx"
@@ -696,11 +805,12 @@ http {
 exec 2>&1
 exec ${TERMUX_PREFIX}/bin/nginx -c '${nginx_conf}' -g 'daemon off;'
 "
-  start_service "nginx"
-  verify_http "http://127.0.0.1:${NGINX_PORT}/" "nginx"
+  if start_service "nginx"; then
+    verify_http "http://127.0.0.1:${NGINX_PORT}/" "nginx"
+  fi
 }
 
-# AICR: Creates the demo Node API, fails on npm/dependency errors, and registers the service only after setup succeeds.
+# Creates the demo Node API, fails on npm/dependency errors, and registers the service only after setup succeeds.
 setup_node_api() {
   [[ "$ENABLE_NODE_API" -eq 1 ]] || return 0
   mark_section "node-api"
@@ -717,7 +827,7 @@ setup_node_api() {
     \"start\": \"node index.js\"
   },
   \"dependencies\": {
-    \"fastify\": \"^4.28.1\"
+    \"fastify\": \"^5.12.10\"
   }
 }
 "
@@ -746,6 +856,7 @@ fastify.listen({ host: '127.0.0.1', port }, (err, address) => {
 });
 "
 
+  command -v npm >/dev/null 2>&1 || die "npm is missing. Install it with: pkg install npm   then run this again."
   (cd "$app_dir" && run_cmd npm install --omit=dev)
 
   create_service "node-api" "#!/data/data/com.termux/files/usr/bin/sh
@@ -754,8 +865,9 @@ cd '${app_dir}'
 export NODE_API_PORT='${NODE_API_PORT}'
 exec ${TERMUX_PREFIX}/bin/node index.js
 "
-  start_service "node-api"
-  verify_http "http://127.0.0.1:${NODE_API_PORT}/health" "Node API"
+  if start_service "node-api"; then
+    verify_http "http://127.0.0.1:${NODE_API_PORT}/health" "Node API"
+  fi
 }
 
 enabled_services_list() {
@@ -766,7 +878,7 @@ enabled_services_list() {
   printf '%s\n' "${svcs[@]:-}"
 }
 
-# AICR: Renders runtime helper scripts with current ports, service list, and endpoint modes.
+# Renders runtime helper scripts with current ports, service list, and endpoint modes.
 generate_monitoring_scripts() {
   [[ "$ENABLE_MONITORING" -eq 1 ]] || return 0
   mark_section "monitoring-scripts"
@@ -811,7 +923,6 @@ load_services() {
   done < <(printf '"'"'%s\n'"'"' "$MANAGED_SERVICES" | tr '"'"'[:space:]'"'"' '"'"'\n'"'"')
 }
 
-# AICR: Implements the print_service_status step with explicit side effects and failure handling for the bootstrap flow.
 print_service_status() {
   print_section "Managed service status"
 
@@ -845,7 +956,6 @@ print_service_status() {
   fi
 }
 
-# AICR: Implements the print_ports step with explicit side effects and failure handling for the bootstrap flow.
 print_ports() {
   print_section "Listening ports"
 
@@ -868,7 +978,6 @@ print_disk() {
   fi
 }
 
-# AICR: Implements the print_memory step with explicit side effects and failure handling for the bootstrap flow.
 print_memory() {
   print_section "Memory snapshot"
 
@@ -907,11 +1016,8 @@ CHECK_NODE_API="${CHECK_NODE_API:-__CHECK_NODE_API__}"
 
 failures=0
 
-# AICR: Implements the pass step with explicit side effects and failure handling for the bootstrap flow.
 pass() { printf '"'"'[PASS] %s\n'"'"' "$1"; }
-# AICR: Implements the fail step with explicit side effects and failure handling for the bootstrap flow.
 fail() { printf '"'"'[FAIL] %s\n'"'"' "$1"; failures=$((failures + 1)); }
-# AICR: Implements the info step with explicit side effects and failure handling for the bootstrap flow.
 info() { printf '"'"'[INFO] %s\n'"'"' "$1"; }
 warn() { printf '"'"'[WARN] %s\n'"'"' "$1"; }
 
@@ -937,7 +1043,6 @@ service_expected() {
   has_service_dir "$svc"
 }
 
-# AICR: Implements the check_tools step with explicit side effects and failure handling for the bootstrap flow.
 check_tools() {
   local -a TOOLS=()
   load_required_tools
@@ -957,7 +1062,6 @@ check_tools() {
   done
 }
 
-# AICR: Implements the check_service step with explicit side effects and failure handling for the bootstrap flow.
 check_service() {
   local svc="$1"
   if ! service_expected "$svc"; then
@@ -987,7 +1091,6 @@ check_url() {
   fi
 }
 
-# AICR: Implements the check_endpoint_if_expected step with explicit side effects and failure handling for the bootstrap flow.
 check_endpoint_if_expected() {
   local component="$1"
   local mode="$2"
@@ -1055,7 +1158,6 @@ notify_warn() {
   fi
 }
 
-# AICR: Implements the check_disk step with explicit side effects and failure handling for the bootstrap flow.
 check_disk() {
   local target="${HOME:-.}"
   local used
@@ -1079,7 +1181,6 @@ check_disk() {
   fi
 }
 
-# AICR: Implements the check_memory step with explicit side effects and failure handling for the bootstrap flow.
 check_memory() {
   local total available percent
 
@@ -1133,7 +1234,6 @@ has_service_dir() {
   [[ -d "${SERVICE_ROOT}/$1" ]]
 }
 
-# AICR: Implements the is_enabled step with explicit side effects and failure handling for the bootstrap flow.
 is_enabled() {
   local component="$1"
   local mode="$2"
@@ -1155,7 +1255,6 @@ is_enabled() {
   esac
 }
 
-# AICR: Implements the check_url step with explicit side effects and failure handling for the bootstrap flow.
 check_url() {
   local label="$1"
   local url="$2"
@@ -1240,16 +1339,17 @@ path_is_within() {
   [[ "$child" == "$parent" || "$child" == "$parent"/* ]]
 }
 
-archive_contains_forbidden_material() {
+# Prints every archive member that must never be in a backup (.ssh, SSH host
+# keys, .env files). Returns nonzero if the archive can't be listed, so a
+# failed listing is never mistaken for a clean archive.
+forbidden_archive_members() {
   local archive="$1"
-  local home_base prefix_base
+  local home_base prefix_base listing
   home_base="$(basename "$TERMUX_HOME")"
   prefix_base="$(basename "$TERMUX_PREFIX")"
-  tar -tzf "$archive" | awk -v home="$home_base" -v prefix="$prefix_base" '
-    $0 ~ "^" home "/\\.ssh(/|$)" { bad=1 }
-    $0 ~ "^" prefix "/etc/ssh(/|$)" { bad=1 }
-    $0 ~ "(^|/)\\.env$" { bad=1 }
-    END { exit(bad ? 0 : 1) }
+  listing="$(tar -tzf "$archive")" || return 1
+  printf '%s\n' "$listing" | awk -v home="$home_base" -v prefix="$prefix_base" '
+    $0 ~ "^" home "/\\.ssh(/|$)" || $0 ~ "^" prefix "/etc/ssh(/|$)" || $0 ~ "(^|/)\\.env$" { print "  " $0 }
   '
 }
 
@@ -1273,7 +1373,7 @@ prefix_base="$(basename "$TERMUX_PREFIX")"
 printf '[INFO] Creating private backup: %s\n' "$backup_file"
 printf '[WARN] Restore is manual and documented in the General Purpose Termux guide/troubleshooting material.\n'
 
-tar \
+if ! tar \
   --exclude="${home_base}/storage" \
   --exclude="${home_base}/.cache" \
   --exclude="${home_base}/.ssh" \
@@ -1289,13 +1389,18 @@ tar \
   --exclude="${prefix_base}/*/.env" \
   -czf "$backup_file" \
   -C "$(dirname "$TERMUX_HOME")" "$home_base" \
-  -C "$(dirname "$TERMUX_PREFIX")" "$prefix_base"
+  -C "$(dirname "$TERMUX_PREFIX")" "$prefix_base"; then
+  rm -f "$backup_file"
+  die "tar failed while creating the backup, so the partial archive was deleted. Run it again; if it keeps failing, stop the running services first (sv down <name>)."
+fi
 
-if archive_contains_forbidden_material "$backup_file"; then
-  printf '[FAIL] Offending archive members:\n' >&2
-  tar -tzf "$backup_file" | awk -v home="$home_base" -v prefix="$prefix_base" '
-    $0 ~ "^" home "/\\.ssh(/|$)" || $0 ~ "^" prefix "/etc/ssh(/|$)" || $0 ~ "(^|/)\\.env$" { print "  " $0 }
-  ' >&2 || true
+# Fail closed: if the archive can't be read back, it is deleted, not trusted.
+if ! offending="$(forbidden_archive_members "$backup_file")"; then
+  rm -f "$backup_file"
+  die "Could not read back the new archive to check it, so it was deleted: $backup_file"
+fi
+if [[ -n "$offending" ]]; then
+  printf '[FAIL] Offending archive members:\n%s\n' "$offending" >&2
   rm -f "$backup_file"
   die "Backup archive contained forbidden sensitive material (.ssh, SSH host keys, or .env). Deleted unsafe archive."
 fi
@@ -1323,7 +1428,8 @@ GENERAL_BACKUP_SCRIPT
 
   ok "Generated monitoring and backup scripts under ${SCRIPTS_DIR}."
 }
-# AICR: Creates a Termux:Boot hook only for services actually enabled and installed by this run.
+# Creates a Termux:Boot hook that starts the termux-services daemon, then the
+# services this run enabled.
 generate_boot_hook() {
   [[ "$FOUNDATION_ONLY" -eq 0 ]] || return 0
   services_needed || return 0
@@ -1346,9 +1452,21 @@ if command -v termux-wake-lock >/dev/null 2>&1; then
   termux-wake-lock >/dev/null 2>&1 || true
 fi
 
+# Termux:Boot doesn't run your login profile, so start the termux-services
+# daemon here. Without it no service can run.
+export PREFIX=\"\${PREFIX:-${TERMUX_PREFIX}}\"
+if [ -f '${TERMUX_PREFIX}/etc/profile.d/start-services.sh' ]; then
+  . '${TERMUX_PREFIX}/etc/profile.d/start-services.sh'
+fi
+
 start_service() {
   svc=\"\$1\"
   if command -v sv >/dev/null 2>&1 && [ -d '${SERVICE_ROOT}/'\${svc} ]; then
+    i=0
+    while [ ! -e '${SERVICE_ROOT}/'\${svc}/supervise/ok ] && [ \"\$i\" -lt 20 ]; do
+      sleep 0.5
+      i=\$((i + 1))
+    done
     sv up '${SERVICE_ROOT}/'\${svc} >/dev/null 2>&1 || true
   fi
 }
@@ -1358,7 +1476,7 @@ $(printf '%b' "$service_lines")
   ok "Generated Termux:Boot hook with enabled services only."
 }
 
-# AICR: Prints enabled services accurately, including an explicit none state for foundation-only runs.
+# Prints enabled services accurately, including an explicit none state for foundation-only runs.
 summary_services() {
   local any=0
   local svc
@@ -1373,7 +1491,7 @@ summary_services() {
   fi
 }
 
-# AICR: Prints only commands that correspond to generated scripts or enabled services.
+# Prints only commands that correspond to generated scripts or enabled services.
 summary_useful_commands() {
   local printed=0
 
@@ -1414,7 +1532,7 @@ summary_boot_hook_line() {
   fi
 }
 
-# AICR: Prints beginner-safe next steps and Android/Termux caveats without claiming uptime guarantees.
+# Prints beginner-safe next steps and Android/Termux caveats without claiming uptime guarantees.
 final_summary() {
   {
     printf '\n'
@@ -1428,6 +1546,18 @@ final_summary() {
     printf 'Useful commands:\n'
     summary_useful_commands
     printf '\n'
+    if [[ "${#DEFERRED_SERVICES[@]}" -gt 0 ]]; then
+      printf 'Services this run could not start or check yet:\n'
+      printf '  %s\n' "${DEFERRED_SERVICES[@]}"
+      printf '  Open a new Termux session (swipe in from the left edge, tap NEW SESSION) and\n'
+      printf '  they start on their own. Then check them with the sv status lines above.\n'
+      printf '\n'
+    fi
+    if [[ "$ENABLE_SSH" -eq 1 ]]; then
+      printf 'SSH (key login only, listens on your network):\n'
+      printf '  ssh -p %s <phone-wifi-ip>\n' "$SSH_PORT"
+      printf '\n'
+    fi
     printf 'Runtime paths:\n'
     printf '  bootstrap log: %s\n' "$LOG_FILE"
     printf '  state file:    %s\n' "$STATE_FILE"
@@ -1446,7 +1576,7 @@ final_summary() {
   } | tee -a "$LOG_FILE"
 }
 
-# AICR: Coordinates validation, dry-run exit, real-run setup, traps, provisioning steps, and final summary.
+# Coordinates validation, dry-run exit, real-run setup, traps, provisioning steps, and final summary.
 main() {
   parse_args "$@"
   validate_config
@@ -1457,6 +1587,7 @@ main() {
   fi
 
   require_termux_or_fail
+  ssh_preflight
   init_logging
   trap on_error ERR INT
   trap cleanup_temp_files EXIT
