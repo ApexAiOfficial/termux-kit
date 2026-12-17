@@ -39,16 +39,17 @@ path_is_within() {
   [[ "$child" == "$parent" || "$child" == "$parent"/* ]]
 }
 
-archive_contains_forbidden_material() {
+# Prints every archive member that must never be in a backup (.ssh, SSH host
+# keys, .env files). Returns nonzero if the archive can't be listed, so a
+# failed listing is never mistaken for a clean archive.
+forbidden_archive_members() {
   local archive="$1"
-  local home_base prefix_base
+  local home_base prefix_base listing
   home_base="$(basename "$TERMUX_HOME")"
   prefix_base="$(basename "$TERMUX_PREFIX")"
-  tar -tzf "$archive" | awk -v home="$home_base" -v prefix="$prefix_base" '
-    $0 ~ "^" home "/\\.ssh(/|$)" { bad=1 }
-    $0 ~ "^" prefix "/etc/ssh(/|$)" { bad=1 }
-    $0 ~ "(^|/)\\.env$" { bad=1 }
-    END { exit(bad ? 0 : 1) }
+  listing="$(tar -tzf "$archive")" || return 1
+  printf '%s\n' "$listing" | awk -v home="$home_base" -v prefix="$prefix_base" '
+    $0 ~ "^" home "/\\.ssh(/|$)" || $0 ~ "^" prefix "/etc/ssh(/|$)" || $0 ~ "(^|/)\\.env$" { print "  " $0 }
   '
 }
 
@@ -72,7 +73,7 @@ prefix_base="$(basename "$TERMUX_PREFIX")"
 printf '[INFO] Creating private backup: %s\n' "$backup_file"
 printf '[WARN] Restore is manual and documented in the General Purpose Termux guide/troubleshooting material.\n'
 
-tar \
+if ! tar \
   --exclude="${home_base}/storage" \
   --exclude="${home_base}/.cache" \
   --exclude="${home_base}/.ssh" \
@@ -88,13 +89,18 @@ tar \
   --exclude="${prefix_base}/*/.env" \
   -czf "$backup_file" \
   -C "$(dirname "$TERMUX_HOME")" "$home_base" \
-  -C "$(dirname "$TERMUX_PREFIX")" "$prefix_base"
+  -C "$(dirname "$TERMUX_PREFIX")" "$prefix_base"; then
+  rm -f "$backup_file"
+  die "tar failed while creating the backup, so the partial archive was deleted. Run it again; if it keeps failing, stop the running services first (sv down <name>)."
+fi
 
-if archive_contains_forbidden_material "$backup_file"; then
-  printf '[FAIL] Offending archive members:\n' >&2
-  tar -tzf "$backup_file" | awk -v home="$home_base" -v prefix="$prefix_base" '
-    $0 ~ "^" home "/\\.ssh(/|$)" || $0 ~ "^" prefix "/etc/ssh(/|$)" || $0 ~ "(^|/)\\.env$" { print "  " $0 }
-  ' >&2 || true
+# Fail closed: if the archive can't be read back, it is deleted, not trusted.
+if ! offending="$(forbidden_archive_members "$backup_file")"; then
+  rm -f "$backup_file"
+  die "Could not read back the new archive to check it, so it was deleted: $backup_file"
+fi
+if [[ -n "$offending" ]]; then
+  printf '[FAIL] Offending archive members:\n%s\n' "$offending" >&2
   rm -f "$backup_file"
   die "Backup archive contained forbidden sensitive material (.ssh, SSH host keys, or .env). Deleted unsafe archive."
 fi

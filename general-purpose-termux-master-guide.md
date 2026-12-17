@@ -28,7 +28,7 @@ Backups now default to **Termux app-private storage**, outside both `$HOME` and 
 $(dirname "$HOME")/general-purpose-termux-backups
 ```
 
-The backup helper refuses a `BACKUP_DIR` placed inside `$HOME` or `$PREFIX`, so prior archives cannot recursively enter later archives. Known SSH key material and `.env` files are excluded and the finished archive is inspected before success is reported.
+The backup helper refuses a `BACKUP_DIR` placed inside `$HOME` or `$PREFIX`, so prior archives cannot recursively enter later archives. Known SSH key material and `.env` files are excluded and the finished archive is inspected before success is reported. If tar fails while writing the archive, or the archive can't be read back for that inspection, it is deleted and the helper exits with an error: an archive that wasn't checked is never kept.
 
 Shared Android storage is **not** the default. If you intentionally need a copy under `/sdcard`, first grant storage access with `termux-setup-storage`, then opt in explicitly:
 
@@ -43,6 +43,8 @@ The shared copy defaults to `/sdcard/TermuxBackups`. Treat any shared-storage ar
 The bootstrap runs package update and package installation. A required package failure is fatal because services should not be registered without the packages they need.
 
 A `pkg upgrade` failure is a warning. That warning is recorded in state JSON because mirror issues and held packages can happen.
+
+Package names follow Termux: Go comes from `golang` (the command is still `go`), and `npm` is its own package because Termux's Node.js packages no longer bundle it. Termux's `nodejs` and `nodejs-lts` conflict, so if you already have `nodejs-lts` the bootstrap installs `npm` next to it and leaves it in place. One unknown package name makes `pkg install` reject the whole line, which is why these names matter.
 
 ## 6. First command: dry run
 
@@ -62,7 +64,9 @@ Run:
 bash general-purpose-termux-bootstrap.sh
 ```
 
-Default setup includes core packages, development stack, SSH, nginx, demo Node API, monitoring helpers, backup helper, managed shell aliases, managed Termux properties, service definitions, boot hook, logs, and state JSON.
+Default setup includes core packages, development stack, nginx, demo Node API, monitoring helpers, backup helper, managed shell aliases, managed Termux properties, service definitions, boot hook, logs, and state JSON. SSH is not part of the default; add `--with-ssh` (section 15).
+
+Services run under termux-services (runit). Its daemon normally starts from the login profile when you open a Termux session, so right after `termux-services` is first installed nothing is running yet. The bootstrap starts the daemon the same way that profile does, then starts and checks each service. If the daemon still isn't running, the bootstrap enables the services, skips their live checks with a warning, and lists them in the summary: open a new Termux session (swipe in from the left edge, tap NEW SESSION) and they start on their own. Then run `~/scripts/general-smoke-test.sh`.
 
 ## 8. Bootstrap flags
 
@@ -76,13 +80,21 @@ bash general-purpose-termux-bootstrap.sh --foundation-only
 
 It disables SSH, nginx, demo Node API, monitoring helpers, and boot hook service setup.
 
+### `--with-ssh`
+
+```bash
+bash general-purpose-termux-bootstrap.sh --with-ssh
+```
+
+Also sets up an SSH server, key login only (section 15). It needs your public key in `~/.ssh/authorized_keys` before the run and can't be combined with `--foundation-only`.
+
 ### `--no-ssh`
 
 ```bash
 bash general-purpose-termux-bootstrap.sh --no-ssh
 ```
 
-Skips SSH setup and excludes SSH from monitoring and boot hook behavior.
+Skips SSH. That is now the default, so this flag changes nothing; it still works so older commands don't break.
 
 ### `--no-nginx`
 
@@ -130,7 +142,7 @@ Use environment variables before the command.
 
 | Variable | Default | Purpose |
 |---|---:|---|
-| `SSH_PORT` | `8022` | SSH service port. |
+| `SSH_PORT` | `8022` | SSH service port (used with `--with-ssh`). |
 | `NGINX_PORT` | `8080` | nginx local HTTP port. |
 | `NODE_API_PORT` | `3000` | demo Node API local HTTP port. |
 | `HTTP_TIMEOUT` | `8` | HTTP check timeout in seconds. |
@@ -138,7 +150,7 @@ Use environment variables before the command.
 Examples:
 
 ```bash
-SSH_PORT=8023 bash general-purpose-termux-bootstrap.sh
+SSH_PORT=8023 bash general-purpose-termux-bootstrap.sh --with-ssh
 NGINX_PORT=8181 bash general-purpose-termux-bootstrap.sh
 NODE_API_PORT=9090 bash general-purpose-termux-bootstrap.sh
 HTTP_TIMEOUT=12 bash general-purpose-termux-bootstrap.sh
@@ -206,29 +218,31 @@ tail -n 100 ~/bootstrap-logs/*
 
 ## 15. SSH
 
-SSH lets another device connect to your Termux shell when the service is enabled. The generated `sshd_config` listens on the configured SSH port beyond loopback, so devices on a reachable network can attempt to connect. Use it only on networks you trust and do not expose the port to the public internet without a separate hardening plan.
+SSH is off by default. Add `--with-ssh` to set it up. It is key login only: the generated `sshd_config` sets `PasswordAuthentication no` and `KbdInteractiveAuthentication no`, and there is no password fallback.
 
-Check it:
-
-```bash
-sv status "$PREFIX/var/service/sshd"
-ss -lntu
-```
-
-### Prefer key-based authentication
-
-The bootstrap checks `~/.ssh/authorized_keys`. If that file contains a non-comment key, the generated configuration sets `PasswordAuthentication no`. A simple setup is:
+Put your public key on the phone before the run. On your computer, print it with `cat ~/.ssh/id_ed25519.pub` (make one with `ssh-keygen -t ed25519` if you have none), then on the phone:
 
 ```bash
 mkdir -p ~/.ssh
 chmod 700 ~/.ssh
-# append your public key (never a private key) to ~/.ssh/authorized_keys
+nano ~/.ssh/authorized_keys   # paste your public key (never a private key), save
 chmod 600 ~/.ssh/authorized_keys
+bash general-purpose-termux-bootstrap.sh --with-ssh
 ```
 
-Rerun the bootstrap after adding the key so the stronger authentication branch is written.
+If `~/.ssh/authorized_keys` has no key, the bootstrap stops before it installs or writes anything.
 
-If no usable authorized key exists, the bootstrap leaves password authentication enabled. Termux OpenSSH password authentication requires a password configured with `passwd`. If you intentionally use that branch, set a strong unique password and keep SSH limited to trusted networks.
+sshd listens on the configured port on all interfaces, so a computer on the same network can reach it; only your key gets in. Use it on networks you trust and don't expose the port to the public internet. Connect from your computer:
+
+```bash
+ssh -p 8022 <phone-wifi-ip>
+```
+
+Check it on the phone:
+
+```bash
+sv status "$PREFIX/var/service/sshd"
+```
 
 ## 16. nginx
 
@@ -360,7 +374,7 @@ bash general-purpose-termux-bootstrap.sh --no-monitoring
 
 ## 21. Boot hook
 
-When services are enabled, the bootstrap can create a Termux:Boot hook. It includes a short delay, service availability guard, enabled services only, and guarded wake-lock behavior.
+When services are enabled, the bootstrap can create a Termux:Boot hook. It includes a short delay, guarded wake-lock behavior, a start of the termux-services daemon, and then the enabled services only. Termux:Boot doesn't run your login profile, so without the daemon start no service could run after a reboot. Install Termux:Boot from the same place as Termux and open it once so Android lets it run at boot.
 
 This helps after reboot. It does not guarantee uptime.
 
