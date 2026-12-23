@@ -94,7 +94,7 @@ Also sets up an SSH server, key login only (section 15). It needs your public ke
 bash general-purpose-termux-bootstrap.sh --no-ssh
 ```
 
-Skips SSH. That is now the default, so this flag changes nothing; it still works so older commands don't break.
+Skips SSH and turns off an SSH service that is already on, so it doesn't come back after a restart. Without the flag, SSH isn't set up either, but a service from an earlier `--with-ssh` run stays on and the run says so.
 
 ### `--no-nginx`
 
@@ -232,7 +232,7 @@ bash general-purpose-termux-bootstrap.sh --with-ssh
 
 If `~/.ssh/authorized_keys` has no key, the bootstrap stops before it installs or writes anything.
 
-sshd listens on the configured port on all interfaces, so a computer on the same network can reach it; only your key gets in. Use it on networks you trust and don't expose the port to the public internet. Connect from your computer:
+sshd listens on the configured port on all interfaces, so a computer on the same network can reach it; anyone whose key is in `~/.ssh/authorized_keys` can log in, nobody else. Check that file for keys you don't know. Use it on networks you trust and don't expose the port to the public internet. Connect from your computer:
 
 ```bash
 ssh -p 8022 <phone-wifi-ip>
