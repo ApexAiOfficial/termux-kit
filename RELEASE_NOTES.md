@@ -1,6 +1,6 @@
 # General Purpose Termux Kit v3.0.0 Release Notes
 
-These notes describe v3.0.0. For v3.0.2 (turning SSH off, restarts after a config change) and v3.0.1 (Go package name, npm, service start, opt-in key-only SSH, fail-closed backups, Fastify 5), see `CHANGELOG.md`.
+These notes describe v3.0.0. For v3.0.3 (checking that SSH is really off), v3.0.2 (turning SSH off, restarts after a config change) and v3.0.1 (Go package name, npm, service start, opt-in key-only SSH, fail-closed backups, Fastify 5), see `CHANGELOG.md`.
 
 Release date: 2026-05-20
 

@@ -94,7 +94,7 @@ Also sets up an SSH server, key login only (section 15). It needs your public ke
 bash general-purpose-termux-bootstrap.sh --no-ssh
 ```
 
-Skips SSH and turns off an SSH service that is already on, so it doesn't come back after a restart. Without the flag, SSH isn't set up either, but a service from an earlier `--with-ssh` run stays on and the run says so.
+Skips SSH and turns off the SSH service if it is already on, so it doesn't come back after a restart. An `sshd` you started by hand, or a connection that is still open, isn't stopped; the run tells you if one is there. Without the flag, SSH isn't set up either, but a service from an earlier `--with-ssh` run stays on and the run says so.
 
 ### `--no-nginx`
 
