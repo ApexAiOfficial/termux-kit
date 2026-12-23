@@ -1,5 +1,17 @@
 # Changelog
 
+## General Purpose Termux Kit v3.0.3 — 2026-12-23
+
+### Fixed
+
+- `--no-ssh` could say SSH was off while runit was about to start it again (for example when sshd had just crashed). It now always sends the stop command, and only says "off" when runit confirms it. If an `sshd` is running that the service doesn't control, the run says so.
+- If a run failed after it had restarted a service, the old files were put back but the service kept running with the new settings. It's now restarted with the old files.
+- The SSH setup names the one file it takes keys from, `~/.ssh/authorized_keys`. Before, sshd also accepted keys from its second default file, `~/.ssh/authorized_keys2`.
+
+### Not tested
+
+No Android device run. Checks were `bash -n`, shellcheck (no new findings), and the service functions against the real runit tools (`sv`, `runsv`) on Linux.
+
 ## General Purpose Termux Kit v3.0.2 — 2026-12-23
 
 ### Fixed

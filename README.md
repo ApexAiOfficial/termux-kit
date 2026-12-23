@@ -103,7 +103,7 @@ Without a key in `authorized_keys`, the script stops before it installs or chang
 | 🚀 `bash general-purpose-termux-bootstrap.sh` | Run the default General Purpose setup. |
 | 🧱 `bash general-purpose-termux-bootstrap.sh --foundation-only` | Install the foundation without service setup. |
 | 🔑 `bash general-purpose-termux-bootstrap.sh --with-ssh` | Also set up key-only SSH (needs your key in `~/.ssh/authorized_keys`). |
-| 🔒 `bash general-purpose-termux-bootstrap.sh --no-ssh` | Skip SSH, and turn off an SSH service that is already on. |
+| 🔒 `bash general-purpose-termux-bootstrap.sh --no-ssh` | Skip SSH, and turn off the SSH service if it is already on. |
 | 🌐 `bash general-purpose-termux-bootstrap.sh --no-nginx` | Skip nginx setup. |
 | 🧪 `bash general-purpose-termux-bootstrap.sh --no-node-api` | Skip only the demo Node API service. |
 | 📉 `bash general-purpose-termux-bootstrap.sh --no-monitoring` | Skip monitoring helper generation. |

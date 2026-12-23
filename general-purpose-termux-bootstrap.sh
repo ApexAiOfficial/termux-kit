@@ -7,7 +7,7 @@ IFS=$'\n\t'
 umask 077
 
 PROGRAM_NAME="$(basename "$0")"
-KIT_VERSION="3.0.2"
+KIT_VERSION="3.0.3"
 
 SSH_PORT="${SSH_PORT:-8022}"
 NGINX_PORT="${NGINX_PORT:-8080}"
@@ -43,6 +43,7 @@ declare -a WARNINGS=()
 declare -a ROLLBACK_PAIRS=()
 declare -a CLEANUP_FILES=()
 declare -a DEFERRED_SERVICES=()
+declare -a RESTARTED_SERVICES=()
 
 usage() {
   cat <<USAGE
@@ -422,7 +423,8 @@ cleanup_temp_files() {
   done
 }
 
-# Restores files recorded during this run only; it does not uninstall packages or remove services.
+# Restores files recorded during this run only and restarts the services this
+# run had restarted; it does not uninstall packages or remove services.
 rollback_files() {
   if [[ "${#ROLLBACK_PAIRS[@]}" -eq 0 ]]; then
     return 0
@@ -439,6 +441,16 @@ rollback_files() {
       cp -a "$backup" "$dest" 2>/dev/null || true
     fi
   done
+  # A service this run restarted is still using the new files. Restart it once
+  # more, so that it runs what is on disk again.
+  local name
+  for name in "${RESTARTED_SERVICES[@]}"; do
+    if sv restart "${SERVICE_ROOT}/${name}" >/dev/null 2>&1; then
+      log_plain "[INFO] ${name} was restarted with its earlier files."
+    else
+      log_plain "[WARN] ${name} may still run with the new settings. Run: sv restart ${name}"
+    fi
+  done
 }
 
 # ERR/INT trap handler; runs rollback then tmpfile cleanup before exiting with the original exit code.
@@ -447,7 +459,7 @@ on_error() {
   log_plain "[FAIL] Bootstrap interrupted or failed with exit code ${exit_code}."
   rollback_files
   cleanup_temp_files
-  log_plain "[INFO] Rollback scope: file restore only; packages/services may require manual cleanup."
+  log_plain "[INFO] Rollback scope: files, and a restart of services this run had restarted. Packages and new services may need manual cleanup."
   exit "$exit_code"
 }
 
@@ -654,7 +666,14 @@ defer_service() {
 }
 
 service_is_running() {
-  [[ "$(sv status "$1" 2>/dev/null || true)" == run:* ]]
+  [[ "$(service_state "$1")" == run:* ]]
+}
+
+# The service's own part of "sv status"; the part after ";" is its log service.
+service_state() {
+  local state
+  state="$(sv status "$1" 2>/dev/null || true)"
+  printf '%s' "${state%%;*}"
 }
 
 # Enables a service (removes its "down" file) and starts it. A service that is
@@ -681,6 +700,9 @@ start_service() {
   fi
   if ! sv "$action" "${SERVICE_ROOT}/${name}"; then
     die "Failed to ${action} service ${name}. Check ${SERVICE_ROOT}/${name} and runit status."
+  fi
+  if [[ "$action" == "restart" ]]; then
+    RESTARTED_SERVICES+=("$name")
   fi
 }
 
@@ -764,14 +786,39 @@ handle_existing_ssh() {
     hook_content="$(grep -v "^start_service 'sshd'\$" "$boot_hook")"
     printf '%s\n' "$hook_content" > "$boot_hook"
   fi
-  if service_is_running "$svc_dir"; then
-    # "stop" waits for the process to end; "down" returns at once.
-    sv stop "$svc_dir" >/dev/null 2>&1 || true
-    if service_is_running "$svc_dir"; then
-      die "The SSH service is still running. Stop it with: sv down ${svc_dir}"
-    fi
+  # The down file only counts when runit starts. A runit that is already
+  # running needs the stop command too, also when sshd is down at this moment:
+  # after a crash it reads "down, want up" and starts again a second later.
+  case "$(service_state "$svc_dir")" in
+    run:*|down:*|finish:*)
+      # "stop" waits for the process to end; "down" returns at once.
+      sv stop "$svc_dir" >/dev/null 2>&1 || true
+      # After a crash runit waits a second before it takes the command.
+      local state _
+      for _ in $(seq 1 12); do
+        state="$(service_state "$svc_dir")"
+        [[ "$state" == down:* && "$state" != *"want up"* ]] && break
+        sleep 0.25
+      done
+      if [[ "$state" != down:* || "$state" == *"want up"* ]]; then
+        die "The SSH service did not stop (${state:-no answer from runit}). Try: sv stop ${svc_dir}"
+      fi
+      ok "The SSH service is off and stays off after a restart. Turn it on again with --with-ssh."
+      ;;
+    *)
+      ok "The SSH service is set to stay off. runit isn't running it now. Turn it on again with --with-ssh."
+      ;;
+  esac
+  warn_other_sshd
+}
+
+# Only the kit's own service is turned off. An sshd started by hand is left
+# alone, but the run says that it is there.
+warn_other_sshd() {
+  command -v pgrep >/dev/null 2>&1 || return 0
+  if pgrep -x sshd >/dev/null 2>&1; then
+    warn "An sshd process is still running that the service doesn't control: an open connection, or one started by hand. To end it: pkill -x sshd"
   fi
-  ok "The SSH service is off and stays off after a restart. Turn it on again with --with-ssh."
 }
 
 # Writes a key-only SSH config (password login off), validates it, and registers the sshd service.
@@ -788,6 +835,7 @@ Protocol 2
 HostKey ${TERMUX_PREFIX}/etc/ssh/ssh_host_ed25519_key
 HostKey ${TERMUX_PREFIX}/etc/ssh/ssh_host_rsa_key
 PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
