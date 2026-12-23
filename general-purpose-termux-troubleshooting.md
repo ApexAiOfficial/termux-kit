@@ -73,7 +73,7 @@ ss -lntu
 sshd -t -f "$PREFIX/etc/ssh/sshd_config"
 ```
 
-SSH is only set up with `--with-ssh`. If the bootstrap stopped with "--with-ssh needs your public key", add your key to `~/.ssh/authorized_keys` (guide section 15) and run it again. Password login is off on purpose, so a key is the only way in.
+SSH is only set up with `--with-ssh`. If the bootstrap stopped with "--with-ssh needs your public key", add your key to `~/.ssh/authorized_keys` (guide section 15) and run it again. Password login is off on purpose, so a key is the only way in. To turn SSH off again, run the bootstrap with `--no-ssh`.
 
 ## 7. nginx service not starting
 

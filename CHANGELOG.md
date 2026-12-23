@@ -1,5 +1,17 @@
 # Changelog
 
+## General Purpose Termux Kit v3.0.2 — 2026-12-23
+
+### Fixed
+
+- `--no-ssh` turns SSH off. Before, it only skipped the SSH setup, so a service from an earlier `--with-ssh` run kept running and came back after a restart. A run without the flag leaves such a service on and now says so.
+- Running the bootstrap again restarts services that are already running. `sv up` leaves a running service alone, so a new port or config was written but not used, and the check on the new port failed.
+- The docs said only your key gets in over SSH. It's every key in `~/.ssh/authorized_keys`, so check that file.
+
+### Not tested
+
+No Android device run. Checks were `bash -n`, `dash -n` on the boot hook, shellcheck (no new findings), and the service functions against a stand-in for `sv`.
+
 ## General Purpose Termux Kit v3.0.1 — 2026-12-17
 
 ### Fixed

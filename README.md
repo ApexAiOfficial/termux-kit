@@ -93,7 +93,7 @@ chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys
 bash general-purpose-termux-bootstrap.sh --with-ssh
 ```
 
-Without a key in `authorized_keys`, the script stops before it installs or changes anything. sshd listens on your network so your computer can reach it (only your key gets in). Connect from the computer with `ssh -p 8022 <phone-wifi-ip>`, or set `SSH_PORT` for another port.
+Without a key in `authorized_keys`, the script stops before it installs or changes anything. sshd listens on your network so your computer can reach it (anyone whose key is in `~/.ssh/authorized_keys` can log in, nobody else). Connect from the computer with `ssh -p 8022 <phone-wifi-ip>`, or set `SSH_PORT` for another port.
 
 ## Command and script map
 
@@ -103,7 +103,7 @@ Without a key in `authorized_keys`, the script stops before it installs or chang
 | 🚀 `bash general-purpose-termux-bootstrap.sh` | Run the default General Purpose setup. |
 | 🧱 `bash general-purpose-termux-bootstrap.sh --foundation-only` | Install the foundation without service setup. |
 | 🔑 `bash general-purpose-termux-bootstrap.sh --with-ssh` | Also set up key-only SSH (needs your key in `~/.ssh/authorized_keys`). |
-| 🔒 `bash general-purpose-termux-bootstrap.sh --no-ssh` | Skip SSH. This is the default now; the flag still works. |
+| 🔒 `bash general-purpose-termux-bootstrap.sh --no-ssh` | Skip SSH, and turn off an SSH service that is already on. |
 | 🌐 `bash general-purpose-termux-bootstrap.sh --no-nginx` | Skip nginx setup. |
 | 🧪 `bash general-purpose-termux-bootstrap.sh --no-node-api` | Skip only the demo Node API service. |
 | 📉 `bash general-purpose-termux-bootstrap.sh --no-monitoring` | Skip monitoring helper generation. |

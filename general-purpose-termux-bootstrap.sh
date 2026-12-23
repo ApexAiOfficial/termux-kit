@@ -7,7 +7,7 @@ IFS=$'\n\t'
 umask 077
 
 PROGRAM_NAME="$(basename "$0")"
-KIT_VERSION="3.0.1"
+KIT_VERSION="3.0.2"
 
 SSH_PORT="${SSH_PORT:-8022}"
 NGINX_PORT="${NGINX_PORT:-8080}"
@@ -17,6 +17,7 @@ HTTP_TIMEOUT="${HTTP_TIMEOUT:-8}"
 # SSH is opt-in (--with-ssh) and key-only.
 ENABLE_SSH=0
 WITH_SSH_REQUESTED=0
+SSH_OFF_REQUESTED=0
 ENABLE_NGINX=1
 ENABLE_NODE_API=1
 ENABLE_MONITORING=1
@@ -61,7 +62,8 @@ Options:
   --with-ssh          Also set up an SSH server (off by default). Key login only:
                       put your public key in ~/.ssh/authorized_keys first.
                       Cannot be combined with --foundation-only.
-  --no-ssh           Skip SSH. This is the default now; kept so old commands work.
+  --no-ssh           Skip SSH, and turn off an SSH service that is already on.
+                      Without this flag an SSH service from an earlier run stays on.
   --no-nginx         Disable nginx setup and exclude nginx from monitoring/boot hook.
   --no-node-api      Disable only the demo Node API service and endpoint checks.
                       Node.js remains part of the default dev-stack install.
@@ -135,9 +137,11 @@ parse_args() {
         ;;
       --with-ssh)
         WITH_SSH_REQUESTED=1
+        SSH_OFF_REQUESTED=0
         ;;
       --no-ssh)
         WITH_SSH_REQUESTED=0
+        SSH_OFF_REQUESTED=1
         ;;
       --no-nginx)
         ENABLE_NGINX=0
@@ -278,7 +282,11 @@ ssh_plan_word() {
   if [[ "$ENABLE_SSH" -eq 1 ]]; then
     printf 'yes, key login only (port %s, needs a key in ~/.ssh/authorized_keys)' "$SSH_PORT"
   else
-    printf 'no (add --with-ssh to set it up)'
+    if [[ "$SSH_OFF_REQUESTED" -eq 1 ]]; then
+      printf 'no (an SSH service that is already on is turned off)'
+    else
+      printf 'no (add --with-ssh to set it up; one that is already on stays on)'
+    fi
   fi
 }
 
@@ -645,7 +653,13 @@ defer_service() {
   warn "${message} Its live check was skipped."
 }
 
-# Enables a service (removes its "down" file) and starts it. Returns 1 when it
+service_is_running() {
+  [[ "$(sv status "$1" 2>/dev/null || true)" == run:* ]]
+}
+
+# Enables a service (removes its "down" file) and starts it. A service that is
+# already running is restarted: "sv up" would leave it on its old port and
+# config. Returns 1 when it
 # can't be started from this session yet; the caller then skips its live check.
 start_service() {
   local name="$1"
@@ -661,8 +675,12 @@ start_service() {
     defer_service "$name" "runit hasn't picked up ${name} within 10 seconds; it should start on its own shortly."
     return 1
   fi
-  if ! sv up "${SERVICE_ROOT}/${name}"; then
-    die "Failed to start service ${name}. Check ${SERVICE_ROOT}/${name} and runit status."
+  local action="up"
+  if service_is_running "${SERVICE_ROOT}/${name}"; then
+    action="restart"
+  fi
+  if ! sv "$action" "${SERVICE_ROOT}/${name}"; then
+    die "Failed to ${action} service ${name}. Check ${SERVICE_ROOT}/${name} and runit status."
   fi
 }
 
@@ -717,6 +735,43 @@ ssh_preflight() {
        On your computer, print your public key:  cat ~/.ssh/id_ed25519.pub
        On the phone:  mkdir -p ~/.ssh && nano ~/.ssh/authorized_keys   (paste it, save)
        Then:  chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys   and run this again."
+}
+
+# Skipping SSH setup doesn't stop an sshd service that is already on, and
+# runsvdir starts it again with every Termux session. --no-ssh turns it off;
+# without the flag the run only says that it is on.
+handle_existing_ssh() {
+  [[ "$ENABLE_SSH" -eq 0 ]] || return 0
+  local svc_dir="${SERVICE_ROOT}/sshd"
+  local boot_hook="${BOOT_DIR}/general-purpose-termux-start.sh"
+  [[ -d "$svc_dir" ]] || return 0
+
+  if [[ "$SSH_OFF_REQUESTED" -eq 0 ]]; then
+    if [[ ! -e "${svc_dir}/down" ]] || service_is_running "$svc_dir"; then
+      warn "An SSH service is already on, and this run leaves it on. To turn it off, run this script with --no-ssh."
+    fi
+    return 0
+  fi
+
+  mark_section "ssh-off"
+  : > "${svc_dir}/down"
+  # A boot hook from an earlier run may still start sshd ("sv up" ignores the
+  # down file). This run may not write a new hook, so take the line out here.
+  if [[ -f "$boot_hook" ]] && grep -q "^start_service 'sshd'\$" "$boot_hook"; then
+    # Written directly, not with write_file_atomic: a rollback after a later
+    # failure would put the sshd line back.
+    local hook_content
+    hook_content="$(grep -v "^start_service 'sshd'\$" "$boot_hook")"
+    printf '%s\n' "$hook_content" > "$boot_hook"
+  fi
+  if service_is_running "$svc_dir"; then
+    # "stop" waits for the process to end; "down" returns at once.
+    sv stop "$svc_dir" >/dev/null 2>&1 || true
+    if service_is_running "$svc_dir"; then
+      die "The SSH service is still running. Stop it with: sv down ${svc_dir}"
+    fi
+  fi
+  ok "The SSH service is off and stays off after a restart. Turn it on again with --with-ssh."
 }
 
 # Writes a key-only SSH config (password login off), validates it, and registers the sshd service.
@@ -1598,6 +1653,7 @@ main() {
   install_packages
   configure_termux_properties
   configure_bashrc
+  handle_existing_ssh
   setup_ssh
   setup_nginx
   setup_node_api
