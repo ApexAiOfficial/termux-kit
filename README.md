@@ -47,6 +47,7 @@ termux-kit/
 
    ```bash
    pkg install git
+   cd ~
    git clone https://github.com/ApexAiOfficial/termux-kit.git
    cd termux-kit
    ```
@@ -79,6 +80,16 @@ Custom ports:
 
 ```bash
 NGINX_PORT=8181 NODE_API_PORT=9090 bash general-purpose-termux-bootstrap.sh
+```
+
+Give the same options and ports every time you run the bootstrap. A run without `NGINX_PORT=8181`, for example, puts nginx back on 8080.
+
+To update later, get the new version of the kit and run the bootstrap again with the same options. This also writes the helper scripts in `~/scripts` again:
+
+```bash
+cd ~/termux-kit
+git pull
+bash general-purpose-termux-bootstrap.sh
 ```
 
 The dev tools include Python, Node.js with npm, Go, clang, make and cmake. If you already have `nodejs-lts`, the script keeps it instead of swapping in `nodejs`.
@@ -126,7 +137,7 @@ Use a real server when dependable always-on hosting matters.
 
 ## Backup and restore note
 
-`general-backup.sh` creates its archive in Termux app-private storage by default, rejects destinations inside the archived roots, excludes and checks for known sensitive material (if the new archive can't be read back for that check, it's deleted rather than kept), and supports an explicit `EXPORT_TO_SHARED=1` copy to `/sdcard/TermuxBackups`. Restore is manual and documented in the guide material. There is no automatic restore script in this kit.
+`general-backup.sh` creates its archive in Termux app-private storage by default, rejects destinations inside the archived roots, excludes and checks for known sensitive material (if the new archive can't be read back for that check, it's deleted rather than kept), and supports an explicit `EXPORT_TO_SHARED=1` copy to `/sdcard/TermuxBackups`. A file that ends in `.partial` is a backup that was broken off, for example because Android stopped Termux. Delete it and run the backup again. Restore is manual and documented in the guide material. There is no automatic restore script in this kit.
 
 ## License
 

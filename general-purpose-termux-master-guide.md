@@ -28,7 +28,7 @@ Backups now default to **Termux app-private storage**, outside both `$HOME` and 
 $(dirname "$HOME")/general-purpose-termux-backups
 ```
 
-The backup helper refuses a `BACKUP_DIR` placed inside `$HOME` or `$PREFIX`, so prior archives cannot recursively enter later archives. Known SSH key material and `.env` files are excluded and the finished archive is inspected before success is reported. If tar fails while writing the archive, or the archive can't be read back for that inspection, it is deleted and the helper exits with an error: an archive that wasn't checked is never kept.
+The backup helper refuses a `BACKUP_DIR` placed inside `$HOME` or `$PREFIX`, so prior archives cannot recursively enter later archives. Known SSH key material and `.env` files are excluded and the finished archive is inspected before success is reported. If tar fails while writing the archive, or the archive can't be read back for that inspection, it is deleted and the helper exits with an error: an archive that wasn't checked is never kept. The archive gets its real name only when it is complete and checked. A file that ends in `.partial` is a backup that was broken off, for example because Android stopped Termux. Delete it and run the backup again.
 
 Shared Android storage is **not** the default. If you intentionally need a copy under `/sdcard`, first grant storage access with `termux-setup-storage`, then opt in explicitly:
 
@@ -47,6 +47,12 @@ A `pkg upgrade` failure is a warning. That warning is recorded in state JSON bec
 Package names follow Termux: Go comes from `golang` (the command is still `go`), and `npm` is its own package because Termux's Node.js packages no longer bundle it. Termux's `nodejs` and `nodejs-lts` conflict, so if you already have `nodejs-lts` the bootstrap installs `npm` next to it and leaves it in place. One unknown package name makes `pkg install` reject the whole line, which is why these names matter.
 
 ## 6. First command: dry run
+
+Run the bootstrap commands below from the kit folder. If you are somewhere else, go there first:
+
+```bash
+cd ~/termux-kit
+```
 
 Always start with:
 
@@ -156,6 +162,8 @@ NODE_API_PORT=9090 bash general-purpose-termux-bootstrap.sh
 HTTP_TIMEOUT=12 bash general-purpose-termux-bootstrap.sh
 ```
 
+Give the same options and ports every time you run the bootstrap. A run without `NGINX_PORT=8181`, for example, puts nginx back on 8080.
+
 ## 10. Port validation
 
 Ports must be integers from 1024 through 65535. The kit avoids privileged ports because Termux runs as an Android app user.
@@ -214,6 +222,12 @@ View recent logs:
 
 ```bash
 tail -n 100 ~/bootstrap-logs/*
+```
+
+Each service has its own log in `~/.termux/logs/<service>/current`. The services are `sshd`, `nginx` and `node-api`:
+
+```bash
+tail -n 50 ~/.termux/logs/node-api/current
 ```
 
 ## 15. SSH
@@ -281,28 +295,51 @@ The examples are intentionally small so a beginner can understand them.
 - `examples/python-venv/hello.py` and `examples/python-venv/requirements.txt` are the Python venv example.
 - `examples/go-server/main.go` is the Go server example.
 
-Run the Python example:
+Run the Python example in its own virtual environment:
 
 ```bash
-cd examples/python-venv
+cd ~/termux-kit/examples/python-venv
+python -m venv venv
+. venv/bin/activate
+pip install -r requirements.txt
 python hello.py
+deactivate
 ```
 
-Build the Go example:
+Run the Node example. It uses port 3001, because the demo Node API from the default setup already uses 3000:
 
 ```bash
-cd examples/go-server
+cd ~/termux-kit/examples/node-api
+npm install
+PORT=3001 npm start
+```
+
+The server keeps the terminal busy until you press Ctrl+C. Check it from a second Termux session:
+
+```bash
+curl --max-time 8 http://127.0.0.1:3001/health
+```
+
+Build and run the Go example. Stop the Node example first, or pick another port:
+
+```bash
+cd ~/termux-kit/examples/go-server
 go build -o go-server main.go
-PORT=3000 ./go-server
+PORT=3001 ./go-server
 ```
 
-Check the Go example:
+Check it from a second session the same way.
+
+Show the nginx example in place of the kit's page (the next run of the bootstrap writes the kit's page again):
 
 ```bash
-curl --max-time 8 http://127.0.0.1:3000/health
+cp ~/termux-kit/examples/nginx-site/index.html ~/www/general-purpose/index.html
+curl --max-time 8 http://127.0.0.1:8080/
 ```
 
 ## 19. Helper scripts
+
+Every helper explains itself with `--help`.
 
 ### `general-status.sh`
 
@@ -388,7 +425,7 @@ Use dry run before important changes.
 
 ## 23. What to do after installation
 
-Run:
+Run these checks. After `--foundation-only` or `--no-monitoring` there is no `~/scripts` from this run; use the same scripts in `~/termux-kit/scripts` instead.
 
 ```bash
 ~/scripts/general-status.sh
