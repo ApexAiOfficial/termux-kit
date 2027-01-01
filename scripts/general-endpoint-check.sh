@@ -9,6 +9,35 @@ CHECK_NGINX="${CHECK_NGINX:-auto}"
 CHECK_NODE_API="${CHECK_NODE_API:-auto}"
 SERVICE_ROOT="${SERVICE_ROOT:-${PREFIX:-/data/data/com.termux/files/usr}/var/service}"
 
+usage() {
+  cat <<'USAGE'
+general-endpoint-check.sh
+
+Checks that the local nginx page and the demo Node API answer.
+
+Environment variables:
+  CHECK_NGINX        yes, no or auto (check only if the service is set up).
+  CHECK_NODE_API     yes, no or auto.
+  NGINX_PORT, NODE_API_PORT, HTTP_TIMEOUT
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '[FAIL] Unknown option: %s\n\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
 failures=0
 checks=0
 
