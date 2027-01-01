@@ -1,5 +1,26 @@
 # Changelog
 
+## General Purpose Termux Kit v3.0.4 — 2027-01-01
+
+To update: `cd ~/termux-kit`, `git pull`, then run the bootstrap again with your usual options. It writes the scripts in `~/scripts` again.
+
+### Fixed
+
+- A backup that was broken off kept the normal name of a finished one. The archive, and its copy in shared storage, now end in `.partial` until they are complete.
+- The five helper scripts ignored every option, so `general-backup.sh --help` made a real backup. They now show help with `--help` and refuse an unknown option.
+- After `--no-ssh` the smoke test reported SSH as a failure, because the service folder is still there. It now skips a service that is switched off.
+
+### Docs
+
+- The examples in the guide start from the right folder, use a port that the demo Node API doesn't already use, and now include the virtual environment, the Node example and the nginx example.
+- New: how to update the kit, where each service keeps its log, and that a run without your custom ports goes back to the default ports.
+- Troubleshooting said to install a missing tool under its own name. For `go` the package is `golang`, for `node` it is `nodejs`.
+- The release notes are for this version.
+
+### Not tested
+
+No Android device run, and the Go example was not compiled for this release. Checks were `bash -n`, each helper script before and after its fix (the copy in `scripts/` and the one the bootstrap writes), a comparison of the two copies, and the Node and Python examples on Linux.
+
 ## General Purpose Termux Kit v3.0.3 — 2026-12-23
 
 ### Fixed

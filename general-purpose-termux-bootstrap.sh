@@ -7,7 +7,7 @@ IFS=$'\n\t'
 umask 077
 
 PROGRAM_NAME="$(basename "$0")"
-KIT_VERSION="3.0.3"
+KIT_VERSION="3.0.4"
 
 SSH_PORT="${SSH_PORT:-8022}"
 NGINX_PORT="${NGINX_PORT:-8080}"
