@@ -20,7 +20,8 @@ answer. A service that is switched off is skipped.
 
 Environment variables:
   REQUIRED_TOOLS     Commands that must exist, separated by spaces.
-  CHECK_NGINX        yes, no or auto (check only if the service is set up).
+  CHECK_NGINX        yes, no or auto (check only if the service is set up and
+                     not switched off).
   CHECK_NODE_API     yes, no or auto.
   NGINX_PORT, NODE_API_PORT, HTTP_TIMEOUT
 

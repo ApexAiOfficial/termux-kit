@@ -8,7 +8,7 @@ To update: `cd ~/termux-kit`, `git pull`, then run the bootstrap again with your
 
 - A backup that was broken off kept the normal name of a finished one. The archive, and its copy in shared storage, now end in `.partial` until they are complete.
 - The five helper scripts ignored every option, so `general-backup.sh --help` made a real backup. They now show help with `--help` and refuse an unknown option.
-- After `--no-ssh` the smoke test reported SSH as a failure, because the service folder is still there. It now skips a service that is switched off.
+- After `--no-ssh` the smoke test reported SSH as a failure, because the service folder is still there. It now skips a service that is switched off, and so does the endpoint check. That includes nginx and the demo Node API after `sv-disable`. To check one of them anyway, put `CHECK_NGINX=yes` or `CHECK_NODE_API=yes` before the command.
 
 ### Docs
 

@@ -6,7 +6,7 @@ Release date: 2027-01-01
 
 - A broken-off backup can no longer be taken for a finished one.
 - The helper scripts have `--help` and refuse unknown options.
-- The smoke test no longer reports SSH as a failure after you turned it off.
+- The smoke test and the endpoint check no longer report a failure for a service that you turned off.
 - The examples in the guide start from the right folder and use a free port.
 
 To update, run `git pull` in `~/termux-kit` and then the bootstrap again with your usual options. `CHANGELOG.md` has the full list and the earlier versions.
