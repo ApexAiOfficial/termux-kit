@@ -7,7 +7,7 @@ IFS=$'\n\t'
 umask 077
 
 PROGRAM_NAME="$(basename "$0")"
-KIT_VERSION="3.0.3"
+KIT_VERSION="3.0.4"
 
 SSH_PORT="${SSH_PORT:-8022}"
 NGINX_PORT="${NGINX_PORT:-8080}"
@@ -998,8 +998,9 @@ generate_monitoring_scripts() {
 
   local check_nginx="no"
   local check_node_api="no"
-  [[ "$ENABLE_NGINX" -eq 1 ]] && check_nginx="yes"
-  [[ "$ENABLE_NODE_API" -eq 1 ]] && check_node_api="yes"
+  # auto, not yes: a service you switch off later is skipped, not reported as a failure.
+  [[ "$ENABLE_NGINX" -eq 1 ]] && check_nginx="auto"
+  [[ "$ENABLE_NODE_API" -eq 1 ]] && check_node_api="auto"
 
   local status_content='#!/usr/bin/env bash
 set -Eeuo pipefail
@@ -1008,6 +1009,34 @@ IFS=$'"'"'\n\t'"'"'
 SERVICE_ROOT="${SERVICE_ROOT:-__SERVICE_ROOT__}"
 MANAGED_SERVICES_DEFAULT="${MANAGED_SERVICES_DEFAULT:-__MANAGED_SERVICES__}"
 MANAGED_SERVICES="${MANAGED_SERVICES:-$MANAGED_SERVICES_DEFAULT}"
+
+usage() {
+  cat <<'"'"'USAGE'"'"'
+general-status.sh
+
+Shows the state of the kit'"'"'s services, listening ports, disk space and memory.
+It changes nothing.
+
+Environment variables:
+  MANAGED_SERVICES   Services to show, separated by spaces.
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '"'"'[FAIL] Unknown option: %s\n\n'"'"' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
 
 print_section() {
   printf '"'"'\n== %s ==\n'"'"' "$1"
@@ -1117,6 +1146,38 @@ REQUIRED_TOOLS="${REQUIRED_TOOLS:-$REQUIRED_TOOLS_DEFAULT}"
 CHECK_NGINX="${CHECK_NGINX:-__CHECK_NGINX__}"
 CHECK_NODE_API="${CHECK_NODE_API:-__CHECK_NODE_API__}"
 
+usage() {
+  cat <<'"'"'USAGE'"'"'
+general-smoke-test.sh
+
+Checks that the tools are installed, the services run and the local endpoints
+answer. A service that is switched off is skipped.
+
+Environment variables:
+  REQUIRED_TOOLS     Commands that must exist, separated by spaces.
+  CHECK_NGINX        yes, no or auto (check only if the service is set up and
+                     not switched off).
+  CHECK_NODE_API     yes, no or auto.
+  NGINX_PORT, NODE_API_PORT, HTTP_TIMEOUT
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '"'"'[FAIL] Unknown option: %s\n\n'"'"' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
 failures=0
 
 pass() { printf '"'"'[PASS] %s\n'"'"' "$1"; }
@@ -1141,9 +1202,11 @@ has_service_dir() {
   [[ -d "${SERVICE_ROOT}/$1" ]]
 }
 
+# A "down" file means the service was switched off on purpose, for example with
+# the bootstrap'"'"'s --no-ssh or with sv-disable.
 service_expected() {
   local svc="$1"
-  has_service_dir "$svc"
+  has_service_dir "$svc" && [[ ! -e "${SERVICE_ROOT}/${svc}/down" ]]
 }
 
 check_tools() {
@@ -1168,7 +1231,7 @@ check_tools() {
 check_service() {
   local svc="$1"
   if ! service_expected "$svc"; then
-    info "service not enabled/detected, skipping: $svc"
+    info "service not set up or switched off, skipping: $svc"
     return 0
   fi
 
@@ -1250,6 +1313,36 @@ DISK_WARN_PERCENT="${DISK_WARN_PERCENT:-90}"
 MEM_WARN_AVAILABLE_PERCENT="${MEM_WARN_AVAILABLE_PERCENT:-10}"
 NOTIFY_TITLE="${NOTIFY_TITLE:-General Termux resource warning}"
 
+usage() {
+  cat <<'"'"'USAGE'"'"'
+general-resource-check.sh
+
+Warns when the disk is nearly full or little memory is left. With Termux:API it
+also sends a notification.
+
+Environment variables:
+  DISK_WARN_PERCENT            Warn above this disk usage. Default: 90.
+  MEM_WARN_AVAILABLE_PERCENT   Warn below this free memory. Default: 10.
+  NOTIFY_TITLE                 Title of the notification.
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '"'"'[FAIL] Unknown option: %s\n\n'"'"' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
 has_command() {
   command -v "$1" >/dev/null 2>&1
 }
@@ -1330,11 +1423,43 @@ CHECK_NGINX="${CHECK_NGINX:-__CHECK_NGINX__}"
 CHECK_NODE_API="${CHECK_NODE_API:-__CHECK_NODE_API__}"
 SERVICE_ROOT="${SERVICE_ROOT:-__SERVICE_ROOT__}"
 
+usage() {
+  cat <<'"'"'USAGE'"'"'
+general-endpoint-check.sh
+
+Checks that the local nginx page and the demo Node API answer.
+
+Environment variables:
+  CHECK_NGINX        yes, no or auto (check only if the service is set up and
+                     not switched off).
+  CHECK_NODE_API     yes, no or auto.
+  NGINX_PORT, NODE_API_PORT, HTTP_TIMEOUT
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '"'"'[FAIL] Unknown option: %s\n\n'"'"' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
 failures=0
 checks=0
 
-has_service_dir() {
-  [[ -d "${SERVICE_ROOT}/$1" ]]
+# A "down" file means the service was switched off on purpose, for example with
+# sv-disable.
+service_expected() {
+  [[ -d "${SERVICE_ROOT}/$1" && ! -e "${SERVICE_ROOT}/$1/down" ]]
 }
 
 is_enabled() {
@@ -1346,8 +1471,8 @@ is_enabled() {
     no|false|0) return 1 ;;
     auto)
       case "$component" in
-        nginx) has_service_dir "nginx" ;;
-        node-api) has_service_dir "node-api" ;;
+        nginx) service_expected "nginx" ;;
+        node-api) service_expected "node-api" ;;
         *) return 1 ;;
       esac
       ;;
@@ -1413,6 +1538,38 @@ BACKUP_DIR="${BACKUP_DIR:-$(dirname "$TERMUX_HOME")/general-purpose-termux-backu
 EXPORT_TO_SHARED="${EXPORT_TO_SHARED:-0}"
 SHARED_BACKUP_DIR="${SHARED_BACKUP_DIR:-/sdcard/TermuxBackups}"
 
+usage() {
+  cat <<'USAGE'
+general-backup.sh
+
+Creates a timestamped archive of your Termux home folder and the installed
+packages. SSH keys and .env files are left out. Restore is manual.
+A file that ends in .partial is a backup that was broken off. Delete it.
+
+Environment variables:
+  BACKUP_DIR          Where the archive goes. The default is the folder
+                      general-purpose-termux-backups next to your home folder.
+  EXPORT_TO_SHARED    1 makes a second copy in shared storage. Default: 0.
+  SHARED_BACKUP_DIR   Where that copy goes. Default: /sdcard/TermuxBackups.
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '[FAIL] Unknown option: %s\n\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
 die() {
   printf '[FAIL] %s\n' "$*" >&2
   exit 1
@@ -1473,6 +1630,11 @@ backup_file="${BACKUP_DIR}/${BACKUP_PREFIX}-${timestamp}.tar.gz"
 home_base="$(basename "$TERMUX_HOME")"
 prefix_base="$(basename "$TERMUX_PREFIX")"
 
+# An archive gets its real name only when it is complete and checked.
+partial_file="${backup_file}.partial"
+shared_partial=""
+trap 'rm -f "$partial_file" ${shared_partial:+"$shared_partial"}' EXIT
+
 printf '[INFO] Creating private backup: %s\n' "$backup_file"
 printf '[WARN] Restore is manual and documented in the General Purpose Termux guide/troubleshooting material.\n'
 
@@ -1490,23 +1652,21 @@ if ! tar \
   --exclude="${prefix_base}/etc/ssh/*" \
   --exclude="${prefix_base}/.env" \
   --exclude="${prefix_base}/*/.env" \
-  -czf "$backup_file" \
+  -czf "$partial_file" \
   -C "$(dirname "$TERMUX_HOME")" "$home_base" \
   -C "$(dirname "$TERMUX_PREFIX")" "$prefix_base"; then
-  rm -f "$backup_file"
   die "tar failed while creating the backup, so the partial archive was deleted. Run it again; if it keeps failing, stop the running services first (sv down <name>)."
 fi
 
 # Fail closed: if the archive can't be read back, it is deleted, not trusted.
-if ! offending="$(forbidden_archive_members "$backup_file")"; then
-  rm -f "$backup_file"
+if ! offending="$(forbidden_archive_members "$partial_file")"; then
   die "Could not read back the new archive to check it, so it was deleted: $backup_file"
 fi
 if [[ -n "$offending" ]]; then
   printf '[FAIL] Offending archive members:\n%s\n' "$offending" >&2
-  rm -f "$backup_file"
   die "Backup archive contained forbidden sensitive material (.ssh, SSH host keys, or .env). Deleted unsafe archive."
 fi
+mv "$partial_file" "$backup_file"
 
 printf '[PASS] Private backup created: %s\n' "$backup_file"
 printf '[INFO] Backup size: %s\n' "$(human_size "$backup_file")"
@@ -1520,11 +1680,14 @@ if [[ "$EXPORT_TO_SHARED" == "1" ]]; then
   shared_file="${SHARED_BACKUP_DIR}/$(basename "$backup_file")"
   printf '[WARN] Explicit shared-storage export requested. Android shared storage does not provide the same app-private isolation as Termux internal storage.\n'
   printf '[WARN] Treat the exported archive as sensitive even though known SSH/.env material is excluded and verified.\n'
-  cp -- "$backup_file" "$shared_file"
+  shared_partial="${shared_file}.partial"
+  cp -- "$backup_file" "$shared_partial"
+  mv -- "$shared_partial" "$shared_file"
   printf '[PASS] Shared export created: %s\n' "$shared_file"
 fi
 GENERAL_BACKUP_SCRIPT
 )"
+  backup_content+=$'\n'
   backup_content="${backup_content//__TERMUX_HOME__/$TERMUX_HOME}"
   backup_content="${backup_content//__TERMUX_PREFIX__/$TERMUX_PREFIX}"
   write_file_atomic "${SCRIPTS_DIR}/general-backup.sh" 755 "$backup_content"

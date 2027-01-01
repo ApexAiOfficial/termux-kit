@@ -2,6 +2,12 @@
 
 Use the section that matches your symptom.
 
+Run the bootstrap commands below from the kit folder. If you are somewhere else, go there first:
+
+```bash
+cd ~/termux-kit
+```
+
 ## 1. Bootstrap fails before writing files
 
 Run:
@@ -73,7 +79,7 @@ ss -lntu
 sshd -t -f "$PREFIX/etc/ssh/sshd_config"
 ```
 
-SSH is only set up with `--with-ssh`. If the bootstrap stopped with "--with-ssh needs your public key", add your key to `~/.ssh/authorized_keys` (guide section 15) and run it again. Password login is off on purpose, so a key is the only way in. To turn SSH off again, run the bootstrap with `--no-ssh`.
+SSH is only set up with `--with-ssh`. If the bootstrap stopped with "--with-ssh needs your public key", add your key to `~/.ssh/authorized_keys` (guide section 15) and run it again. The service log is `~/.termux/logs/sshd/current`. Password login is off on purpose, so a key is the only way in. To turn SSH off again, run the bootstrap with `--no-ssh`.
 
 ## 7. nginx service not starting
 
@@ -83,7 +89,7 @@ nginx -t -c "$PREFIX/etc/nginx/nginx.conf"
 curl --max-time 8 http://127.0.0.1:8080/
 ```
 
-If nginx was disabled, it should be skipped.
+The service log is `~/.termux/logs/nginx/current`. If nginx was disabled, it should be skipped.
 
 ## 8. Node API npm install failure
 
@@ -104,7 +110,7 @@ sv status "$PREFIX/var/service/node-api"
 curl --max-time 8 http://127.0.0.1:3000/health
 ```
 
-If you used a custom port, check that port.
+The service log is `~/.termux/logs/node-api/current`. If you used a custom port, check that port.
 
 ## 10. Endpoint check fails
 
@@ -126,8 +132,10 @@ Read the first `[FAIL]` line.
 If a tool is missing:
 
 ```bash
-pkg install <tool-name>
+pkg install <package-name>
 ```
+
+Most packages have the name of the tool. The exceptions here: `go` is in `golang`, and `node` is in `nodejs`.
 
 If a service is not running:
 
@@ -228,6 +236,8 @@ sv status "$PREFIX/var/service/nginx"
 ## 22. Backup reports a failed check
 
 If tar fails while writing the archive, or the new archive can't be read back for the sensitive-file check, the backup helper deletes the archive and exits with an error instead of keeping something it couldn't check. Free some storage, stop busy services if needed (`sv down <name>`), and run it again.
+
+A file that ends in `.partial` is a backup that was broken off, for example because Android stopped Termux. Delete it and run the backup again.
 
 ## 23. Safe next step
 

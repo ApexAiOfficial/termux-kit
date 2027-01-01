@@ -11,6 +11,38 @@ REQUIRED_TOOLS="${REQUIRED_TOOLS:-$REQUIRED_TOOLS_DEFAULT}"
 CHECK_NGINX="${CHECK_NGINX:-auto}"
 CHECK_NODE_API="${CHECK_NODE_API:-auto}"
 
+usage() {
+  cat <<'USAGE'
+general-smoke-test.sh
+
+Checks that the tools are installed, the services run and the local endpoints
+answer. A service that is switched off is skipped.
+
+Environment variables:
+  REQUIRED_TOOLS     Commands that must exist, separated by spaces.
+  CHECK_NGINX        yes, no or auto (check only if the service is set up and
+                     not switched off).
+  CHECK_NODE_API     yes, no or auto.
+  NGINX_PORT, NODE_API_PORT, HTTP_TIMEOUT
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '[FAIL] Unknown option: %s\n\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
 failures=0
 
 pass() { printf '[PASS] %s\n' "$1"; }
@@ -35,9 +67,11 @@ has_service_dir() {
   [[ -d "${SERVICE_ROOT}/$1" ]]
 }
 
+# A "down" file means the service was switched off on purpose, for example with
+# the bootstrap's --no-ssh or with sv-disable.
 service_expected() {
   local svc="$1"
-  has_service_dir "$svc"
+  has_service_dir "$svc" && [[ ! -e "${SERVICE_ROOT}/${svc}/down" ]]
 }
 
 check_tools() {
@@ -62,7 +96,7 @@ check_tools() {
 check_service() {
   local svc="$1"
   if ! service_expected "$svc"; then
-    info "service not enabled/detected, skipping: $svc"
+    info "service not set up or switched off, skipping: $svc"
     return 0
   fi
 

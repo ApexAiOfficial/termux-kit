@@ -6,6 +6,34 @@ SERVICE_ROOT="${SERVICE_ROOT:-${PREFIX:-/data/data/com.termux/files/usr}/var/ser
 MANAGED_SERVICES_DEFAULT="${MANAGED_SERVICES_DEFAULT:-sshd nginx node-api}"
 MANAGED_SERVICES="${MANAGED_SERVICES:-$MANAGED_SERVICES_DEFAULT}"
 
+usage() {
+  cat <<'USAGE'
+general-status.sh
+
+Shows the state of the kit's services, listening ports, disk space and memory.
+It changes nothing.
+
+Environment variables:
+  MANAGED_SERVICES   Services to show, separated by spaces.
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '[FAIL] Unknown option: %s\n\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
 print_section() {
   printf '\n== %s ==\n' "$1"
 }

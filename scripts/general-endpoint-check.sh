@@ -9,11 +9,43 @@ CHECK_NGINX="${CHECK_NGINX:-auto}"
 CHECK_NODE_API="${CHECK_NODE_API:-auto}"
 SERVICE_ROOT="${SERVICE_ROOT:-${PREFIX:-/data/data/com.termux/files/usr}/var/service}"
 
+usage() {
+  cat <<'USAGE'
+general-endpoint-check.sh
+
+Checks that the local nginx page and the demo Node API answer.
+
+Environment variables:
+  CHECK_NGINX        yes, no or auto (check only if the service is set up and
+                     not switched off).
+  CHECK_NODE_API     yes, no or auto.
+  NGINX_PORT, NODE_API_PORT, HTTP_TIMEOUT
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '[FAIL] Unknown option: %s\n\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
 failures=0
 checks=0
 
-has_service_dir() {
-  [[ -d "${SERVICE_ROOT}/$1" ]]
+# A "down" file means the service was switched off on purpose, for example with
+# sv-disable.
+service_expected() {
+  [[ -d "${SERVICE_ROOT}/$1" && ! -e "${SERVICE_ROOT}/$1/down" ]]
 }
 
 is_enabled() {
@@ -25,8 +57,8 @@ is_enabled() {
     no|false|0) return 1 ;;
     auto)
       case "$component" in
-        nginx) has_service_dir "nginx" ;;
-        node-api) has_service_dir "node-api" ;;
+        nginx) service_expected "nginx" ;;
+        node-api) service_expected "node-api" ;;
         *) return 1 ;;
       esac
       ;;

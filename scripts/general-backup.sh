@@ -10,6 +10,38 @@ BACKUP_DIR="${BACKUP_DIR:-$(dirname "$TERMUX_HOME")/general-purpose-termux-backu
 EXPORT_TO_SHARED="${EXPORT_TO_SHARED:-0}"
 SHARED_BACKUP_DIR="${SHARED_BACKUP_DIR:-/sdcard/TermuxBackups}"
 
+usage() {
+  cat <<'USAGE'
+general-backup.sh
+
+Creates a timestamped archive of your Termux home folder and the installed
+packages. SSH keys and .env files are left out. Restore is manual.
+A file that ends in .partial is a backup that was broken off. Delete it.
+
+Environment variables:
+  BACKUP_DIR          Where the archive goes. The default is the folder
+                      general-purpose-termux-backups next to your home folder.
+  EXPORT_TO_SHARED    1 makes a second copy in shared storage. Default: 0.
+  SHARED_BACKUP_DIR   Where that copy goes. Default: /sdcard/TermuxBackups.
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '[FAIL] Unknown option: %s\n\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
 die() {
   printf '[FAIL] %s\n' "$*" >&2
   exit 1
@@ -70,6 +102,11 @@ backup_file="${BACKUP_DIR}/${BACKUP_PREFIX}-${timestamp}.tar.gz"
 home_base="$(basename "$TERMUX_HOME")"
 prefix_base="$(basename "$TERMUX_PREFIX")"
 
+# An archive gets its real name only when it is complete and checked.
+partial_file="${backup_file}.partial"
+shared_partial=""
+trap 'rm -f "$partial_file" ${shared_partial:+"$shared_partial"}' EXIT
+
 printf '[INFO] Creating private backup: %s\n' "$backup_file"
 printf '[WARN] Restore is manual and documented in the General Purpose Termux guide/troubleshooting material.\n'
 
@@ -87,23 +124,21 @@ if ! tar \
   --exclude="${prefix_base}/etc/ssh/*" \
   --exclude="${prefix_base}/.env" \
   --exclude="${prefix_base}/*/.env" \
-  -czf "$backup_file" \
+  -czf "$partial_file" \
   -C "$(dirname "$TERMUX_HOME")" "$home_base" \
   -C "$(dirname "$TERMUX_PREFIX")" "$prefix_base"; then
-  rm -f "$backup_file"
   die "tar failed while creating the backup, so the partial archive was deleted. Run it again; if it keeps failing, stop the running services first (sv down <name>)."
 fi
 
 # Fail closed: if the archive can't be read back, it is deleted, not trusted.
-if ! offending="$(forbidden_archive_members "$backup_file")"; then
-  rm -f "$backup_file"
+if ! offending="$(forbidden_archive_members "$partial_file")"; then
   die "Could not read back the new archive to check it, so it was deleted: $backup_file"
 fi
 if [[ -n "$offending" ]]; then
   printf '[FAIL] Offending archive members:\n%s\n' "$offending" >&2
-  rm -f "$backup_file"
   die "Backup archive contained forbidden sensitive material (.ssh, SSH host keys, or .env). Deleted unsafe archive."
 fi
+mv "$partial_file" "$backup_file"
 
 printf '[PASS] Private backup created: %s\n' "$backup_file"
 printf '[INFO] Backup size: %s\n' "$(human_size "$backup_file")"
@@ -117,6 +152,8 @@ if [[ "$EXPORT_TO_SHARED" == "1" ]]; then
   shared_file="${SHARED_BACKUP_DIR}/$(basename "$backup_file")"
   printf '[WARN] Explicit shared-storage export requested. Android shared storage does not provide the same app-private isolation as Termux internal storage.\n'
   printf '[WARN] Treat the exported archive as sensitive even though known SSH/.env material is excluded and verified.\n'
-  cp -- "$backup_file" "$shared_file"
+  shared_partial="${shared_file}.partial"
+  cp -- "$backup_file" "$shared_partial"
+  mv -- "$shared_partial" "$shared_file"
   printf '[PASS] Shared export created: %s\n' "$shared_file"
 fi

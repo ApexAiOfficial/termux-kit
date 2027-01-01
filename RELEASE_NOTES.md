@@ -1,8 +1,15 @@
-# General Purpose Termux Kit v3.0.0 Release Notes
+# General Purpose Termux Kit v3.0.4 Release Notes
 
-These notes describe v3.0.0. For v3.0.3 (checking that SSH is really off), v3.0.2 (turning SSH off, restarts after a config change) and v3.0.1 (Go package name, npm, service start, opt-in key-only SSH, fail-closed backups, Fastify 5), see `CHANGELOG.md`.
+Release date: 2027-01-01
 
-Release date: 2026-05-20
+## What changed in v3.0.4
+
+- A broken-off backup can no longer be taken for a finished one.
+- The helper scripts have `--help` and refuse unknown options.
+- The smoke test and the endpoint check no longer report a failure for a service that you turned off.
+- The examples in the guide start from the right folder and use a free port.
+
+To update, run `git pull` in `~/termux-kit` and then the bootstrap again with your usual options. `CHANGELOG.md` has the full list and the earlier versions.
 
 ## What this kit is for
 
@@ -33,16 +40,14 @@ Backups are provided for safety, but restore is manual. Review archives and file
 
 ## Validation scope
 
-Legacy pre-release validation material is internal historical evidence and does not attest to these final public bytes. The published GitHub Release notes are the authoritative record of the final tag/commit, reproducible checks run against that candidate, checksum results, and the physical Android/Termux live tests that were not performed.
+The published GitHub Release notes are the authoritative record of the final tag/commit, reproducible checks run against that candidate, checksum results, and the physical Android/Termux live tests that were not performed.
 
 Do not claim live validation unless it was actually executed.
 
 ## Checksum verification
 
-From the kit directory, run:
-
 ```bash
-cd termux-kit
+cd ~/termux-kit
 sha256sum -c CHECKSUMS.sha256
 ```
 

@@ -6,6 +6,36 @@ DISK_WARN_PERCENT="${DISK_WARN_PERCENT:-90}"
 MEM_WARN_AVAILABLE_PERCENT="${MEM_WARN_AVAILABLE_PERCENT:-10}"
 NOTIFY_TITLE="${NOTIFY_TITLE:-General Termux resource warning}"
 
+usage() {
+  cat <<'USAGE'
+general-resource-check.sh
+
+Warns when the disk is nearly full or little memory is left. With Termux:API it
+also sends a notification.
+
+Environment variables:
+  DISK_WARN_PERCENT            Warn above this disk usage. Default: 90.
+  MEM_WARN_AVAILABLE_PERCENT   Warn below this free memory. Default: 10.
+  NOTIFY_TITLE                 Title of the notification.
+
+Options:
+  --help   Show this help.
+USAGE
+}
+
+case "${1:-}" in
+  "") ;;
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  *)
+    printf '[FAIL] Unknown option: %s\n\n' "$1" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
+
 has_command() {
   command -v "$1" >/dev/null 2>&1
 }
